@@ -53,9 +53,9 @@ Unpack the source ZIP elsewhere and rebuild with `./gradlew build buildPlugin ve
 
 ## GitHub
 
-Create the public fork under the maintainer's account, retaining the [upstream](https://github.com/BYU-CS-Course-Ops/jetbrains-recorder) history and [MIT notice](../LICENSE). Check the destination, author and diff against the upstream base. Push the reviewed branch only. Enable Actions on the fork and run **Build and verify**. The Linux job produces the release files. The macOS and Windows jobs run JVM tests and check the plugin structure. Manual and tag builds include both CLion verifier targets.
+Review the diff from the last release and keep the [upstream](https://github.com/BYU-CS-Course-Ops/jetbrains-recorder) history and [MIT notice](../LICENSE) intact. Test the candidate on `beta`, then promote it to `main` and run [Build and verify](https://github.com/HolmesCodes/code-replay/actions/workflows/ci.yml). The Linux job produces the release files. The macOS and Windows jobs run JVM tests and check the plugin structure. Manual and tag builds include both CLion verifier targets.
 
-After checking the public repository, tag the exact tested commit and create the release. Attach the five downloads and checksums from a single build. Confirm that the installation instructions, license, privacy notice and source links work while signed out. Keep private recordings, backups, machine logs and signing material out of all uploads.
+Update the versioned download links in both READMEs before tagging the tested commit as `vX.Y.Z`. Attach the five downloads and checksums from a single build to a draft release. Put the installable ZIP link first and mark the stable release as latest. While signed out, download the assets, check their hashes and test the installation instructions. Keep private recordings, backups, machine logs and signing material out of all uploads.
 
 ## JetBrains Marketplace
 

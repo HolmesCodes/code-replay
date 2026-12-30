@@ -1,18 +1,21 @@
-# Code Replay для CLion
+# <picture><source media="(prefers-color-scheme: dark)" srcset="../src/main/resources/META-INF/pluginIcon_dark.svg"><img src="../src/main/resources/META-INF/pluginIcon.svg" width="30" height="30" alt=""></picture> Code Replay для CLion
 
-[English](../README.md) · [Плеер с примером](../player.html) · [Конфиденциальность](../PRIVACY.md#конфиденциальность)
+Пересмотрите, как менялся код, найдите правку, после которой появилась ошибка, или соберите из целого дня работы десятисекундное видео.
 
-Code Replay сохраняет историю работы над кодом. Можно посмотреть, как менялся файл, пройтись по правкам стрелками или собрать короткое видео из нескольких фрагментов.
+**[Скачать плагин · 2.3.0 (ZIP)](https://github.com/HolmesCodes/code-replay/releases/download/v2.3.0/code-recorder-2.3.0.zip)** &nbsp; · &nbsp; [Плеер с примером](https://github.com/HolmesCodes/code-replay/releases/download/v2.3.0/player.html) &nbsp; · &nbsp; [Пример видео](https://github.com/HolmesCodes/code-replay/releases/download/v2.3.0/demo.mp4) &nbsp; · &nbsp; [English](../README.md)
 
-![Монтаж трёх фрагментов на нижней шкале плеера](trim.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="player.png">
+  <img src="replay-ru.gif" alt="Воспроизведение 94 правок в main.cpp с движением курсора, подсветкой клавиш и перемоткой">
+</picture>
 
 ## Попробовать без установки
 
-Откройте [player.html](../player.html) на GitHub, нажмите **Download raw file** и откройте скачанный файл в браузере. Внутри есть пример с двумя файлами C++ за два дня. Плеер работает без интернета. Язык меняется кнопкой **RU** или **EN** вверху.
+Скачайте [player.html](https://github.com/HolmesCodes/code-replay/releases/download/v2.3.0/player.html) и откройте его в браузере. Внутри есть пример с двумя файлами C++ за два дня. Плеер работает без интернета. Язык меняется кнопкой **RU** или **EN** вверху.
 
 ## Первая запись
 
-1. Скачайте из релиза `code-recorder-2.3.0.zip` или [соберите плагин](../README.md#build). Архив исходников для установки не подходит.
+1. Скачайте [`code-recorder-2.3.0.zip`](https://github.com/HolmesCodes/code-replay/releases/download/v2.3.0/code-recorder-2.3.0.zip) для CLion 2025.1 или новее. Архив исходников для установки не подходит.
 2. В CLion откройте **Settings → Plugins → ⚙ → Install Plugin from Disk…** и выберите ZIP без распаковки. Если IDE попросит перезапуск, сохраните работу и перезапустите её.
 3. Откройте локальный проект. Чтобы исключить файл, выберите его вкладку и заранее отметьте **Tools → Code Replay → Exclude Current File**.
 4. Нажмите **Tools → Code Replay → Start Recording**. По умолчанию сохраняются правки и состояние редактора. Можно отдельно включить запись клавиш и интервалов. Если запомнить выбор, диалог больше не появится в этом проекте. Каждую запись нужно запускать вручную.
@@ -32,6 +35,8 @@ Code Replay сохраняет историю работы над кодом. М
 - **K** показывает клавиатуру, **F** включает полноэкранный режим. Нажмите вкладку файла, чтобы рассмотреть его в выбранный момент.
 
 ## Как оставить несколько фрагментов
+
+![Три фрагмента на нижней шкале плеера](trim.png)
 
 1. Нажмите **Монтаж** или **T**. Протяните мышью по столбикам над полосой перемотки.
 2. Нажмите **Оставить**, чтобы сохранить только выделенную часть. Выделите ещё одну и нажмите **Добавить**. Если проще убрать паузу в середине, выделите паузу и нажмите **Вырезать**.
@@ -58,5 +63,9 @@ Code Replay сохраняет историю работы над кодом. М
 - **Restore Recordings…** проверяет архив и восстанавливает историю в проект без папки `.code-recordings/`. Для просмотра копии достаточно распаковать ZIP в отдельную папку, открыть `player.html` и перетащить файлы из `recordings/sessions/`.
 
 Журналы не зашифрованы. Пароль, введённый в исходный код, сохранится вместе с текстом даже при выключенной записи клавиш. Поля пароля и терминал не записываются. Запись показывает ход работы, но сама по себе не доказывает авторство.
+
+## Версии и обратная связь
+
+Стабильная версия находится в [`main`](https://github.com/HolmesCodes/code-replay/tree/main), ближайшие изменения проходят проверку в [`beta`](https://github.com/HolmesCodes/code-replay/tree/beta). Установочные архивы и контрольные суммы доступны в [Releases](https://github.com/HolmesCodes/code-replay/releases/latest). Если нашли ошибку, [опишите её на небольшом примере](https://github.com/HolmesCodes/code-replay/issues/new?template=bug_report.yml) без личных записей.
 
 [Что сохраняется и как удалить историю](../PRIVACY.md#конфиденциальность) · [Формат данных](../RECORDING_FORMAT.md) · [Сообщить о проблеме конфиденциально](../SECURITY.md)

@@ -2,6 +2,12 @@
 
 Use a disposable project and synthetic source files for development, reports and screenshots. Please [report privacy or security issues privately](SECURITY.md).
 
+## Branches
+
+Start a feature or fix from [`beta`](https://github.com/HolmesCodes/code-replay/tree/beta) and open a pull request against `HolmesCodes/code-replay:beta`. Keep the change focused and include a regression test when fixing a bug. Describe how to reproduce a UI change with the bundled demo.
+
+We promote tested changes to [`main`](https://github.com/HolmesCodes/code-replay/tree/main) for stable releases. Use the [latest release](https://github.com/HolmesCodes/code-replay/releases/latest) for a regular installation. The two branches can point to the same commit just after a release.
+
 ## IDE plugin
 
 Use JDK 21 and the checked-in Gradle wrapper. On Windows run `gradlew.bat`. The plugin targets Kotlin 2.1 and the 251 IntelliJ Platform API. It uses no language-specific IDE module.
