@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      apple_silicon:
+        description: Run macOS tests on Apple silicon instead of Intel
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os:
+          - windows-latest
+          - ${{ inputs.apple_silicon && 'macos-latest' || 'macos-26-intel' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
