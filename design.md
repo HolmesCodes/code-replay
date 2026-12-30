@@ -1,120 +1,48 @@
-# Design
+# How Code Replay works
 
-## Doc listener
+The IntelliJ plugin writes a local event log. The browser rebuilds the document from that log and paints the visible lines. The two sides share a [versioned file format](RECORDING_FORMAT.md). The IDE can record without opening a browser, and a saved replay can run without the IDE.
 
-DocChangedEvent -> queue
-Other thread: queue -> batcher -> writer
+## Capture
 
-Batch by:
-- Document (flush if different document)
-- Timestamp (flush after idle for 1 second)
+[EditorRecordingManager](src/main/kotlin/recorder/EditorRecordingManager.kt) owns one session per project. **Start Recording** asks for a capture mode unless the user has remembered it for this location in the IDE's application settings. A project file cannot enable recording. The session disposable owns listeners. Stop, project close and plugin unload end capture.
 
-The writer opens a new GZIP stream to write the provided batch.
+[RecordingSession](src/main/kotlin/recorder/RecordingSession.kt) uses two scopes.
 
-The output location should be adjacent to the observed file:
-and event in `program.py` should be written to `program.recording.jsonl.gz`
+- Document changes are filtered by local project root, relative path, symlink status, file type and size. This includes changes by a refactoring in a background file. The document listener can run outside the UI thread, where it omits Swing and editor-only state.
+- Caret, selection, scrolling and optional key events come from eligible file editors. Key events require the selected editor's exact focused component. Shortcuts delivered via the IDE action system pass the same check. Focus loss clears key timing. A toolbar command can supply an action ID without supplying a key.
 
-## Strategy
+The first visit captures an immutable baseline. Subsequent edits copy only the changed fragments and bounded context. A document stamp mismatch triggers a fresh baseline. A weak cache keeps UTF-8 size and NUL counts even for rejected buffers. Normal edits update those counts from their deltas. The size limit is 5 MiB. Multi-caret positions are coalesced and capped at 64 details. Scroll samples are deduplicated and throttled to about one per 35 ms with a trailing sample.
 
-Avoid class variables when reasonable. Try to maintain a more functional design.
+## Durability and space
 
-The goal is to keep the code simple and easy to reason about.
+[RecordingStore](src/main/kotlin/recorder/RecordingStore.kt) assigns a sequence number and monotonic time on the producer side. A single worker handles serialization, gzip, disk writes, preview generation and backup. A project file lock prevents competing writers. The first pending event schedules a write after one second. A batch of 256 events or about 512 Ki UTF-16 units schedules an earlier one. There is no periodic flush while idle.
 
-## Inline completion during recording
+The project session uses a unique file created with exclusive creation. Each batch appends complete gzip members and forces the project stream to disk before updating any file copies. A queue over 8,192 events or 32 Mi units of estimated text and caret data stops capture with a warning. A full disk or missing permission also stops the writer. A crash can lose queued events or leave an incomplete final member. A slow or blocked disk can increase the window beyond a second.
 
-On IDEs 2026.3 and newer, before registering recording listeners or starting a writer,
-`RecordingPluginGuard` checks Air (`com.intellij.air`) and Full Line Code Completion
-(`org.jetbrains.completion.full.line`). Missing or already disabled plugins do not
-block recording. Enabled plugins trigger a centered IDE modal listing the plugins
-that must be disabled. Cancel leaves recording stopped. The same check applies to
-manual starts and automatic resume. Duplicate start requests are ignored while
-the modal or a permission/disable operation is pending.
+Per-file copies normally reuse the compressed batch. A failed copy reports a warning while the project stream continues. Before appending to an older copy, [HistoryTail](src/main/kotlin/recorder/HistoryTail.kt) checks a bounded suffix for a complete gzip member with a valid CRC and a v2 end marker. On uncertainty, new events go to a separate segment. This is a tail check. Full decoding and edit validation belong to the reader.
 
-`PublicPluginApi` uses the public `PluginDetailsService` for the newer plugin
-checks. The settings-only fallback does not need plugin metadata. Reflection
-allows this single plugin to keep a 2025.1 minimum while using newer public APIs
-when available. It does not access `PluginManagerCore`, `PluginEnabler`,
-`DisabledPluginsState`, or any other private API.
+After at least 16 batches, [SessionCompression](src/main/kotlin/recorder/SessionCompression.kt) may regroup the just-closed project log into members of roughly 128 KiB ending at line breaks. It skips inputs above 128 MiB compressed or decoded. The original decoded stream and the candidate must match the writer's SHA-256. Replacement requires at least 10% savings, an unchanged source and an atomic move. Failure leaves the previous file available. The process never repacks earlier sessions.
 
-On 2026.3+, Disable and Restart invokes the public `PluginPermissionJavaShim`
-with a `DisablePluginRequest` for each plugin. JetBrains displays its permission
-dialog and applies the change only if permission is granted. The public action
-schedules the operation asynchronously, so the recorder polls the public
-disabled-state API before moving to the next plugin or requesting a restart.
-Permission denial, failure, or a 30-second operation timeout leaves recording
-stopped. Only a successful operation preserves automatic recording resume and
-requests restart.
+Backups preserve the exact log bytes. Restore verifies a staged copy, rejects unsafe names and existing histories, and never installs a player or script from an archive. HTML previews can be regenerated.
 
-Before 2026.3, the plugin guard returns immediately without querying or requiring
-plugin disablement. Full Line may be bundled and non-disableable in these IDEs.
-Instead, the manager starts `InlineCompletionGuard` before registering its document
-listener. The guard reads the preference, saves its original value, disables it if
-necessary, and reads it back to verify the change. It keeps the existing periodic
-monitor and restoration behavior. All legacy lookup, control, verification,
-monitoring, and restoration failures are silent and do not block recording. No
-plugin modal, permission request, or restart is needed for this fallback.
+## Offline player
 
-The 2026.3+ check respects the saved disabled plugin state even when an IDE still
-includes disabled Full Line in its loaded plugin list. Plugins for which
-the recorder requested changes in the current process remain blocked until that
-process exits, preventing a canceled restart from allowing recording too early.
-These pending restart IDs are kept only in memory so they do not cause another restart prompt
-after relaunch. Plugin disabling persists until the user re-enables the plugin;
-it is independent of the temporary inline-completion preference described below.
+[build.mjs](player/build.mjs) bundles the scripts, worker, font, notices and style into one file. [ReplayPage](src/main/kotlin/recorder/ReplayPage.kt) inserts base64 only. Browser exports start from a fixed template so page modifications by extensions stay out of saved HTML. Recording text goes into text nodes and the canvas. Network connections are disabled by the page's content security policy.
 
-`InlineCompletionGuard` accesses the Full Line plugin's public boolean
-`MLCompletionSettings` accessors through the declared optional plugin dependency
-and the recorder's own class loader. It does not obtain another plugin's class
-loader through private descriptor lookup. Reflection keeps the recorder loadable
-when the optional plugin or its public setting accessors are unavailable. Methods
-are resolved from the actual service instance: the lookup class can come from a
-different class loader than the service in modular IDE builds, even when both
-have the same class name.
-On IDEs before 2026.3, if those accessors are missing, it falls back to the older
-public `FullLineSettings.getSettingsState()` and the state's `getEnable()` /
-`setEnable(boolean)` methods. The current state is resolved on each operation so
-an IDE settings Apply or migration cannot leave the recorder reading a stale
-state object. This older API is never used on 2026.3+.
-It verifies the setting every second as a safeguard against startup migrations
-and attempts to re-enable completion. It does not access the internal update-flow
-property. Checks and shutdown are serialized so a pending check cannot disable
-completion after the original preference has been restored. Session identifiers
-reject stale timer callbacks and queued warning popups.
+[logs.mjs](player/logs.mjs) and [gzip.mjs](player/gzip.mjs) read UTF-8 across chunk and gzip boundaries. Decode checks precede JSON parsing. Small gzip members are buffered up to 8 MiB. Larger members are checked first and streamed on a second pass. On damage, the user can explicitly accept the verified prefix. Input files remain untouched.
 
-`InlineCompletionPolicy` saves the initial enable value before disabling it,
-reverts observed attempts to enable completion, and restores the initial value on
-stop. The original value is included in the recorder's persistent state so a
-resumed session does not mistake a temporary disabled preference for the original.
-Disposal restores the preference too, while preserving the recorder's existing
-resume preference. A failed restoration retains the original value for recovery.
+For inputs of at least 256 KiB a local worker builds a compact event index and statistics. It transfers the original buffers back for subsequent export. The player builds checkpoints in short, cancellable steps. It orders by session and sequence, merges overlaps, and uses the monotonic clock within a session. [text.mjs](player/text.mjs) stores document versions as persistent AVL ropes with UTF-16 lengths and line-break counts. [Replay](player/model.mjs) shares unchanged subtrees across checkpoints every 384 events. Seeking starts from the nearest checkpoint or the current cursor. Only visible lines need painting.
 
-Observed value changes use the `recorderSettingChanged` and `userSettingChanged` schemas documented in
-`RECORDING_FORMAT.md`. If the plugin, service, or reflective settings API cannot
-be found, the guard silently skips the lookup and retries on later periodic
-checks. On 2026.3+, once a setting is available, failures controlling or verifying it produce
-one sticky warning per recording session with a button opening the Inline
-Completion settings page. These failures do not stop code recording. Setting
-control runs independently of the plugin check so an available preference is
-still enforced when Full Line is already disabled. Third-party completion
-plugins are outside the scope of these checks.
+[CutList](player/clips.mjs) stores ranges on the original timeline. Each date and the combined view have a separate undo stack. Playback and video use the same ordered ranges, mapped to the chosen pause policy. The encoder reserves at least one frame per included clip. A draft can be previewed before committing. HTML and data exports always use the full loaded input.
 
-Validation includes headless tests against IntelliJ 2025.1 and regression
-coverage for the settings-only fallback, both original preference values, legacy
-read/write/verification/restoration failures, replaced setting state objects,
-delayed and denied permission requests, cancellation, restart, and already disabled
-but loaded plugins.
-Plugin verification treats internal API usage as a failure, alongside compatibility
-problems, missing dependencies, and invalid plugin structure. Local binary
-verification reports Compatible with no API-usage notices on IntelliJ 2025.1
-(IC-251.23774.435) and PyCharm 2026.3.1 (PY-263.8311.194). The reflected public API
-signatures and their Internal annotations were also checked against the installed
-PyCharm build; Plugin Verifier cannot validate reflective calls itself. The
-permission and restart flow still requires manual verification in PyCharm 2026.3;
-the settings-only fallback should be checked in PyCharm 2026.2.1 and 2025.x.
-The full recommended IDE verification matrix runs in CI.
+WebCodecs feeds MP4 or WebM muxers. Encoded pages go to browser Blobs. A compatible MediaRecorder can capture the canvas in real time if exact encoding is unavailable. The player reports approximate duration in this case. [dataset.mjs](player/dataset.mjs) streams rows in replay order and stages displaced rows in Blob pages. Statistics are computed at load time.
 
-Public API migration references:
+| Limit | Scope |
+| --- | --- |
+| 96 MiB | Compressed or plain data embedded in a generated HTML replay |
+| 256 MiB | Combined selected input files |
+| 768 MiB or 1.5 million events | Decoded playback input |
+| 250 MiB warning, 512 MiB limit | Encoded video |
+| 1 GiB | JSON Lines download |
 
-- [Internal API migration](https://plugins.jetbrains.com/docs/intellij/api-internal.html)
-- [Public permission API in 2026.3](https://plugins.jetbrains.com/docs/intellij/api-notable-list-2026.html)
-- [Plugin management changes in 2026.2](https://plugins.jetbrains.com/docs/intellij/api-changes-list-2026.html)
+These limits guard individual operations. Peak process memory depends on the loaded code, checkpoints, browser and encoder. For large projects open only the necessary sessions. The optional [analysis tools](tools/) run separately and are never executed by the plugin.

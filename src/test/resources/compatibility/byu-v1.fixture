@@ -1,0 +1,3 @@
+{"type":"edit","editor":"jetbrains","recorderVersion":"2026-12-11.1","timestamp":"2025-03-09T12:00:00Z","document":"demo.cpp","offset":0,"oldFragment":"int a;\n","newFragment":"int a;\n"}
+{"type":"focusStatus","editor":"jetbrains","recorderVersion":"2026-12-11.1","timestamp":"2025-03-09T12:00:00.100Z","focused":true}
+{"type":"edit","editor":"jetbrains","recorderVersion":"2026-12-11.1","timestamp":"2025-03-09T12:00:00.235Z","document":"demo.cpp","offset":4,"oldFragment":"a","newFragment":"b"}

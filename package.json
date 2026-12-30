@@ -1,0 +1,22 @@
+{
+  "name": "code-replay-recorder",
+  "version": "2.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node player/build.mjs",
+    "test": "node --test player/test/*.test.mjs",
+    "test:browser": "node player/test/browser.mjs && node player/test/editing.mjs",
+    "test:large": "node player/test/large.mjs",
+    "test:engines": "node player/test/engines.mjs",
+    "screenshots": "node player/test/screenshots.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/jetbrains-mono": "6.0.1",
+    "esbuild": "0.25.12",
+    "mp4-muxer": "5.2.2",
+    "pako": "2.2.0",
+    "playwright-core": "1.66.1",
+    "webm-muxer": "5.1.4"
+  }
+}

@@ -1,52 +1,55 @@
-<!-- Plugin Configuration File. Read more: https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html -->
 <idea-plugin>
-    <!-- Unique identifier of the plugin. It should be FQN. It cannot be changed between the plugin versions. -->
-    <id>edu.byu.cs.courseops.code-recorder</id>
-
-    <!-- Public plugin name should be written in Title Case.
-         Guidelines: https://plugins.jetbrains.com/docs/marketplace/best-practices-for-listing.html#plugin-name -->
-    <name>CodeRecorder</name>
-
-    <!-- A displayed Vendor name or Organization ID displayed on the Plugins Page. -->
-    <vendor url="https://github.com/BYU-CS-Course-Ops/jetbrains-recorder">Code Recorder</vendor>
-
+    <id>dev.codereplay.recorder</id>
+    <name>Code Replay</name>
+    <vendor url="https://github.com/HolmesCodes" email="codedetective221b@gmail.com">HolmesCodes</vendor>
+    <description><![CDATA[
+        <p>Watch how your code changed in CLion. Step through edits or turn a day of work into a ten-second video.</p>
+        <ul>
+          <li>Start and stop a local recording from <b>Tools → Code Replay</b> or the status bar.</li>
+          <li>Follow the caret, selections and scrolling across files. Jump to a day or time in the offline player.</li>
+          <li>Keep the original rhythm, shorten pauses or show only typing. Trim, join and preview clips
+          before saving a silent MP4 or WebM in a compatible browser.</li>
+          <li>Review typing statistics, export JSON Lines or back up your project history with the player.</li>
+        </ul>
+        <p>The player runs offline in English and Russian. Video formats depend on your browser and device.
+        No separate encoder or scripting runtime is required.</p>
+        <p><b>Privacy.</b> Each session starts manually. Both modes save source text, deletions, selections,
+        editor state, commands and timing in the project's <code>.code-recordings</code> folder.
+        Recording key characters and intervals in the focused project editor is optional.
+        Logs are unencrypted. Exclude sensitive files before recording and review exports before sharing.
+        Code Replay does not upload data or capture your screen.</p>
+    ]]></description>
     <depends>com.intellij.modules.platform</depends>
-    <depends optional="true" config-file="recorder-full-line.xml">org.jetbrains.completion.full.line</depends>
-
     <actions>
-        <!-- Main group that will be added to Tools menu -->
-        <group id="RecordEditor.TopMenu" text="Record Editor" description="Record Editor Actions" popup="true">
+        <group id="RecordEditor.Replay.TopMenu" text="Code Replay" icon="/icons/recorder.svg" popup="true">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
-
-            <!-- Start Recording Action -->
-            <action id="RecordEditor.StartRecording"
-                    class="actions.StartRecordingAction"
-                    text="Start Recording"
-                    description="Start recording editor actions"/>
-
-            <!-- Stop Recording Action -->
-            <action id="RecordEditor.StopRecording"
-                    class="actions.StopRecordingAction"
-                    text="Stop Recording"
-                    description="Stop recording editor actions"/>
+            <action id="RecordEditor.Replay.StartRecording" class="actions.StartRecordingAction"
+                    text="Start Recording" description="Start a project recording with the chosen privacy settings"/>
+            <action id="RecordEditor.Replay.StopRecording" class="actions.StopRecordingAction"
+                    text="Stop Recording" description="Stop recording and save pending events"/>
+            <separator/>
+            <action id="RecordEditor.Replay.OpenFileReplay" class="actions.OpenFileReplayAction"
+                    text="Open Replay Player (Current File)"/>
+            <action id="RecordEditor.Replay.OpenSessionReplay" class="actions.OpenSessionReplayAction"
+                    text="Open Replay Player (Session)"/>
+            <action id="RecordEditor.Replay.OpenHistory" class="actions.OpenHistoryAction"
+                    text="Open Replay Player (All Sessions)"/>
+            <action id="RecordEditor.Replay.OpenPlayer" class="actions.OpenPlayerAction" text="Open Offline Player"
+                    description="Open the bundled player without embedding private files and drop selected recordings into it"/>
+            <action id="RecordEditor.Replay.OpenFolder" class="actions.OpenFolderAction" text="Open Recordings Folder"/>
+            <action id="RecordEditor.Replay.BackUp" class="actions.BackUpRecordingsAction" text="Back Up Recordings…"
+                    description="Save a private ZIP with all project recordings and an offline player after stopping"/>
+            <action id="RecordEditor.Replay.Restore" class="actions.RestoreRecordingsAction" text="Restore Recordings…"
+                    description="Verify a backup ZIP and restore into a project without an existing history"/>
+            <separator/>
+            <action id="RecordEditor.Replay.RecordingOptions" class="actions.RecordingOptionsAction"
+                    text="Recording Options…" description="Choose whether to capture key characters and timing while recording"/>
+            <action id="RecordEditor.Replay.ExcludeFile" class="actions.ExcludeFileAction" text="Exclude Current File"
+                    description="Skip this project path in future recordings. Previous histories stay unchanged"/>
         </group>
     </actions>
-
     <extensions defaultExtensionNs="com.intellij">
-        <!-- Add your extensions here -->
-        <statusBarWidgetFactory id="record-editor-status-widget" implementation="status.RecordingStatusWidgetFactory"/>
-        <postStartupActivity implementation="recorder.RecordingStartupActivity"/>
-        <notificationGroup id="CodeRecorder.Notifications" displayType="BALLOON"/>
-        <notificationGroup id="CodeRecorder.Settings" displayType="STICKY_BALLOON"/>
+        <statusBarWidgetFactory id="code-replay-status" implementation="status.RecordingStatusWidgetFactory"/>
+        <notificationGroup id="CodeReplayRecorder.Notifications" displayType="BALLOON"/>
     </extensions>
-
-    <projectListeners>
-        <listener class="recorder.RecordingFileDetector"
-                  topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"/>
-    </projectListeners>
-
-    <applicationListeners>
-        <listener class="recorder.FocusStatusListener"
-                  topic="com.intellij.openapi.application.ApplicationActivationListener"/>
-    </applicationListeners>
 </idea-plugin>

@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; worker-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark">
+<title>Code Replay · История кода</title>
+<style id="sheet">/* STYLES */</style>
+</head>
+<body>
+<header>
+    <div class="brand"><!--ICON-->Code Replay</div>
+    <span class="divider"></span><span id="project"></span><span id="demoTag">Демо</span>
+    <span id="recoveredTag" hidden>Частичная запись</span>
+    <span id="unfinishedTag" title="Одна из сессий ещё идёт или завершилась без отметки остановки" hidden>Нет отметки остановки</span>
+    <div class="spacer"></div>
+    <input id="files" type="file" accept=".gz,.jsonl" multiple hidden>
+    <button id="locale" class="flat">EN</button>
+    <button id="open" title="Открыть одну или несколько записей" aria-label="Открыть запись"><i data-icon="folder"></i><span>Открыть</span></button>
+    <button id="showData" title="Статистика набора и выгрузка данных" aria-label="Статистика и данные"><i data-icon="dataset"></i><span>Данные</span></button>
+    <button id="kbToggle" title="Экранная клавиатура (K)" aria-label="Экранная клавиатура" aria-pressed="false"><i data-icon="keyboard"></i></button>
+    <button id="settings" title="Настройки плеера" aria-label="Настройки"><i data-icon="settings"></i></button>
+    <button id="export" title="Экспорт видео" aria-label="Экспорт видео"><i data-icon="export"></i><span>Экспорт видео</span></button>
+</header>
+<main>
+    <div class="tabsRow">
+        <nav id="tabs" aria-label="Файлы в записи"></nav>
+        <button id="unpin" class="flat" hidden>Вернуться к записи</button>
+        <div id="stat" title="Число воспроизведённых правок"></div>
+    </div>
+    <section id="surface" aria-label="Запись редактора">
+        <canvas id="editor" aria-label="Воспроизведение кода"></canvas>
+        <kbd id="key" hidden></kbd>
+        <button id="resetScroll" hidden>К записанной позиции</button>
+    </section>
+    <div class="info">
+        <span id="lang"></span><span id="pos"></span><span id="kind"></span>
+        <div class="trimTools">
+            <button id="editClips" class="flat mini" aria-pressed="false" title="Монтаж (T)" aria-label="Монтаж"><i data-icon="cut"></i><span>Монтаж</span></button>
+            <div class="markers">
+                <button id="markIn" class="flat mini" title="Начало фрагмента ([)" aria-label="Задать начало фрагмента"><b>[</b>Начало</button>
+                <button id="markOut" class="flat mini" title="Конец фрагмента (])" aria-label="Задать конец фрагмента">Конец<b>]</b></button>
+            </div>
+            <span id="trimLabel" hidden></span>
+            <button id="clearTrim" class="flat mini" title="Сбросить фрагмент" aria-label="Сбросить фрагмент" hidden>×</button>
+        </div>
+        <div class="spacer"></div>
+        <button id="wall" class="flat" title="Перейти к точному времени"></button>
+    </div>
+</main>
+<footer>
+    <div id="cutBar" hidden>
+        <span id="cutInfo"></span>
+        <button id="keepCut" disabled></button>
+        <button id="removeCut" disabled>Вырезать</button>
+        <button id="undoCut" class="flat" title="Отменить монтаж" aria-label="Отменить монтаж"><i data-icon="undo"></i></button>
+        <button id="redoCut" class="flat" title="Повторить монтаж" aria-label="Повторить монтаж"><i data-icon="redo"></i></button>
+        <div id="zoom">
+            <button id="zoomOut" class="flat" title="Отдалить шкалу" aria-label="Отдалить шкалу">−</button>
+            <button id="zoomFit" class="flat" title="Показать всю шкалу" aria-label="Показать всю шкалу">1×</button>
+            <button id="zoomIn" class="flat" title="Приблизить шкалу" aria-label="Приблизить шкалу">+</button>
+        </div>
+        <div class="spacer"></div>
+        <button id="previewCuts" class="flat" title="Посмотреть с начала" aria-label="Посмотреть с начала"><i data-icon="play"></i><span>Просмотр</span></button>
+        <button id="doneCuts">Готово</button>
+    </div>
+    <div id="overview" role="slider" tabindex="0" aria-label="Видимая часть шкалы" hidden>
+        <div id="timelineWindow"></div>
+    </div>
+    <div id="track">
+        <canvas id="wave"></canvas>
+        <div id="ranges"></div>
+        <div id="rail"><div id="fill"></div></div>
+        <div id="head"></div>
+        <input id="seek" type="range" min="0" max="1000000" step="1" value="0" aria-label="Перемотка записи">
+        <output id="hint" hidden></output>
+    </div>
+    <div class="controls">
+        <div class="left">
+            <label class="picker days"><i data-icon="calendar"></i><select id="day" title="День записи" aria-label="День записи"></select></label>
+            <div class="counter"><span id="now">00:00</span><span class="muted"> / </span><span id="duration" class="muted">00:00</span></div>
+        </div>
+        <div class="transport">
+            <button id="back" class="flat" title="Предыдущая правка (←)" aria-label="Предыдущая правка"><i data-icon="previous"></i></button>
+            <button id="play" class="primary" title="Воспроизвести (Пробел)" aria-label="Воспроизвести"><i data-icon="play"></i></button>
+            <button id="next" class="flat" title="Следующая правка (→)" aria-label="Следующая правка"><i data-icon="next"></i></button>
+        </div>
+        <div class="right">
+            <label class="picker"><select id="mode" title="Режим времени" aria-label="Режим времени">
+                <option value="real">Реальное время</option><option value="trim">Без пауз</option><option value="typing">Только набор</option>
+            </select></label>
+            <label class="picker"><select id="speed" title="Скорость" aria-label="Скорость">
+                <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option>
+                <option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
+                <option value="16">16×</option><option value="32">32×</option><option value="120">120×</option>
+            </select></label>
+            <button id="full" class="flat" title="На весь экран (F)" aria-label="На весь экран"><i data-icon="full"></i></button>
+        </div>
+    </div>
+</footer>
+<div id="drop" hidden>Перетащите сюда записи .jsonl или .jsonl.gz</div>
+<div role="status" id="toast" hidden></div>
+
+<dialog id="loading" aria-labelledby="loadingTitle">
+    <div class="dialogHead"><h2 id="loadingTitle">Открываем запись</h2></div>
+    <div class="dialogActions"><span id="loadStatus" role="status"></span><button id="cancelLoad" autofocus>Отмена</button></div>
+</dialog>
+<dialog id="recovery" aria-labelledby="recoveryTitle">
+    <div class="dialogHead"><h2 id="recoveryTitle">Запись повреждена</h2><button class="flat close" aria-label="Закрыть"><i data-icon="close"></i></button></div>
+    <div class="dialogBody">
+        <p id="recoverySummary"></p>
+        <p>Плеер может открыть целые блоки до первого повреждения в каждом файле. Исходные файлы останутся без изменений.</p>
+        <p>Чтобы сохранить доступные события отдельно, откройте «Данные» и скачайте JSONL. Он может содержать удалённый код и нажатия клавиш.</p>
+    </div>
+    <div class="dialogActions"><button class="close" autofocus>Отмена</button><button id="recover" class="primary">Открыть доступную часть</button></div>
+</dialog>
+<dialog id="jump" aria-labelledby="jumpTitle">
+    <div class="dialogHead"><h2 id="jumpTitle">Перейти ко времени</h2><button class="flat close" aria-label="Закрыть"><i data-icon="close"></i></button></div>
+    <div class="dialogBody">
+        <label>День записи<select id="jumpDay"></select></label>
+        <label>Местное время<input type="text" inputmode="text" required pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:[.,][0-9]{1,3})?)?" id="jumpTime" placeholder="12:34:56.789" autocomplete="off"></label>
+        <p id="jumpRange"></p>
+    </div>
+    <div class="dialogActions"><button class="close">Отмена</button><button id="jumpGo" class="primary">Перейти</button></div>
+</dialog>
+<dialog id="prefs" aria-labelledby="prefsTitle">
+    <div class="dialogHead"><h2 id="prefsTitle">Настройки плеера</h2><button class="flat close" aria-label="Закрыть"><i data-icon="close"></i></button></div>
+    <div class="dialogBody">
+        <label>Тема<select id="theme"><option value="midnight">Полночь</option><option value="graphite">Графит</option><option value="paper">Бумага</option></select></label>
+        <label>Шрифт<select id="font"><option>JetBrains Mono</option><option>Menlo</option><option>Consolas</option><option>Courier New</option></select></label>
+        <label>Размер шрифта<input id="fontSize" type="number" min="10" max="42" value="17"></label>
+        <label>Межстрочный интервал<select id="lineSpacing"><option>1.25</option><option selected>1.45</option><option>1.65</option><option>1.85</option></select></label>
+        <label>Предел паузы, с<input id="gap" type="number" min="0.1" max="60" step="0.1" value="1.5"></label>
+        <label>Номера строк<input id="lines" type="checkbox" checked></label>
+        <label>Полосы прокрутки<input id="scrollbars" type="checkbox" checked></label>
+        <label>Плавная прокрутка<input id="smoothScroll" type="checkbox" checked></label>
+        <label>Показывать каретку<input id="caret" type="checkbox" checked></label>
+        <label>Удерживать каретку в кадре<input id="follow" type="checkbox"></label>
+        <label>Отображение клавиш<select id="keyDisplay">
+            <option value="none">Выключено</option>
+            <option value="badge" selected>Нажатая клавиша</option>
+            <option value="keyboard">Экранная клавиатура</option>
+        </select></label>
+        <label id="keyboardPosRow" hidden>Позиция клавиатуры<select id="keyboardPos">
+            <option value="dock" selected>Снизу под кодом</option>
+            <option value="overlay-bottom">Поверх кода (по центру)</option>
+            <option value="overlay-right">Поверх кода (справа)</option>
+        </select></label>
+        <p>Пробел — старт/пауза, ← / → — по правкам, Shift + ← / → — ±5 с, K — клавиатура, [ и ] — границы фрагмента для экспорта.</p>
+    </div>
+    <div class="dialogActions"><button id="demo">Открыть демо</button><button class="primary close">Готово</button></div>
+</dialog>
+<dialog id="dataDialog" aria-labelledby="dataDialogTitle">
+    <div class="dialogHead"><h2 id="dataDialogTitle">Статистика и данные</h2><button class="flat close" aria-label="Закрыть"><i data-icon="close"></i></button></div>
+    <div class="dialogBody">
+        <p>Статистика по всем загруженным дням. В выгрузку попадут код, удаления и записанные нажатия, даже за пределами выбранного фрагмента.</p>
+        <div id="statistics" class="statsGrid"></div>
+        <div id="editKinds" class="kindPills"></div>
+        <div id="dataStatus" role="status" hidden></div>
+    </div>
+    <div class="dialogActions stack">
+        <button id="downloadMl" class="primary"><i data-icon="export"></i>Скачать данные для обучения (.jsonl)</button>
+        <button id="downloadRaw"><i data-icon="export"></i>Скачать исходные события (.jsonl)</button>
+    </div>
+</dialog>
+<dialog id="save" aria-labelledby="saveTitle">
+    <div class="dialogHead"><h2 id="saveTitle">Экспорт видео</h2><button class="flat close" aria-label="Закрыть"><i data-icon="close"></i></button></div>
+    <div class="dialogBody">
+        <div id="summary"></div>
+        <fieldset id="options">
+            <label>Что показать<select id="videoMode"><option value="real">Реальное время</option><option value="trim">Без пауз</option><option value="typing">Только набор</option></select></label>
+            <label>Длительность<select id="lengthMode"><option value="target">Задать в секундах</option><option value="natural">Как в плеере</option><option value="original">Скорость 1×</option></select></label>
+            <div class="paired">
+                <label id="secondsRow">Секунды<input id="seconds" required type="number" min="1" max="3600" value="10" step="1"></label>
+                <label id="holdRow">Пауза в конце, с<input id="holdEnd" type="number" min="0" max="5" value="0.5" step="0.1"></label>
+            </div>
+            <hr>
+            <label>Формат<select id="format"><option value="mp4">MP4 · H.264</option><option value="webm">WebM · VP9 / VP8</option></select></label>
+            <div class="paired">
+                <label>Разрешение<select id="resolution"><option value="1280x720">1280 × 720</option><option value="1920x1080" selected>1920 × 1080</option><option value="1080x1920">1080 × 1920</option><option value="1080x1080">1080 × 1080</option></select></label>
+                <label>Кадров в секунду<select id="fps"><option>24</option><option selected>30</option><option>60</option></select></label>
+            </div>
+            <hr>
+            <label>Имя файла, часы и полоса времени<input id="chrome" type="checkbox" checked></label>
+            <label>Клавиши в видео<select id="videoKeyDisplay">
+                <option value="none" selected>Выключено</option>
+                <option value="badge">Нажатая клавиша</option>
+                <option value="keyboard">Экранная клавиатура</option>
+            </select></label>
+            <label id="videoKeyboardPosRow" hidden>Позиция клавиатуры<select id="videoKeyboardPos">
+                <option value="dock" selected>Снизу под кодом</option>
+                <option value="overlay-bottom">Поверх кода (по центру)</option>
+                <option value="overlay-right">Поверх кода (справа)</option>
+            </select></label>
+        </fieldset>
+        <details id="share"><summary>Сохранить интерактивный HTML</summary>
+            <p>HTML содержит полную историю всех загруженных дней, включая удалённый код и нажатия клавиш. Проверьте содержимое перед отправкой.</p>
+            <button id="html">Скачать HTML с записью</button>
+        </details>
+    </div>
+    <div class="exportStatus">
+        <p id="estimate"></p>
+        <p id="codecNotice" role="status" hidden></p>
+        <progress id="progress" max="1" value="0" hidden></progress>
+        <div id="error" role="alert"></div>
+    </div>
+    <div class="dialogActions"><button id="cancel">Отмена</button><button class="primary" id="render"><i data-icon="export"></i>Сохранить видео</button></div>
+</dialog>
+<script type="application/octet-stream" id="data"><!--RECORDINGS--></script>
+<script>/* SCRIPT */</script>
+</body>
+</html>

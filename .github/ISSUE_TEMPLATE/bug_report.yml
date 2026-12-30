@@ -1,0 +1,31 @@
+name: Bug report
+description: Report a recording, playback or export issue using a synthetic example
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Do not attach real code, recordings, HTML previews, datasets or private paths.
+        For a potential security or privacy issue, use the private contact in SECURITY.md.
+  - type: input
+    id: versions
+    attributes:
+      label: Plugin version, IDE build and operating system
+      placeholder: Code Replay 2.3.0, CLion 2026.2.1, macOS
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser, version and export settings if applicable
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps in a new project with sample code
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what you expected
+    validations:
+      required: true

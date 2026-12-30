@@ -1,0 +1,19 @@
+* text=auto
+*.kt text eol=lf
+*.kts text eol=lf
+*.mjs text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.sha256 text eol=lf
+LICENSE text eol=lf
+*.svg text eol=lf
+*.md text eol=lf
+*.css text eol=lf
+*.py text eol=lf
+*.fixture text eol=lf
+*.b64 text eol=lf
+*.jar binary
+*.png binary
+gradlew text eol=lf
+gradlew.bat -text
+player.html linguist-generated=true

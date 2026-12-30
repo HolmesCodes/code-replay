@@ -7,11 +7,6 @@ build/
 
 ### IntelliJ IDEA ###
 .intellijPlatform/
-.idea/
-.idea/modules.xml
-.idea/jarRepositories.xml
-.idea/compiler.xml
-.idea/libraries/
 *.iws
 *.iml
 *.ipr
@@ -35,6 +30,8 @@ bin/
 /nbproject/private/
 /nbbuild/
 /dist/
+/.local-releases/
+/.release-stage-*/
 /nbdist/
 /.nb-gradle/
 
@@ -44,3 +41,28 @@ bin/
 ### Mac OS ###
 .DS_Store
 /.kotlin
+
+node_modules/
+.code-recordings/
+*.recording.jsonl*
+playwright-report/
+test-results/
+__pycache__/
+*.replay.html
+code-replay*.html
+code-replay*.jsonl
+code-replay*.mp4
+code-replay*.webm
+code-replay-backup-*.zip
+.code-replay-*.part
+.replay-restore-*/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+*.pfx
+*.p8
+*.ppk
