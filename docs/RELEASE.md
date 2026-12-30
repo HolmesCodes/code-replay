@@ -55,7 +55,7 @@ Unpack the source ZIP elsewhere and rebuild with `./gradlew build buildPlugin ve
 
 Review the diff from the last release and keep the [upstream](https://github.com/BYU-CS-Course-Ops/jetbrains-recorder) history and [MIT notice](../LICENSE) intact. Test the candidate on `beta`, then promote it to `main` and run [Build and verify](https://github.com/HolmesCodes/code-replay/actions/workflows/ci.yml). The Linux job produces the release files. The macOS and Windows jobs run JVM tests and check the plugin structure. Manual and tag builds include both CLion verifier targets.
 
-Update the versioned download links in both READMEs before tagging the tested commit as `vX.Y.Z`. Attach the five downloads and checksums from a single build to a draft release. Put the installable ZIP link first and mark the stable release as latest. While signed out, download the assets, check their hashes and test the installation instructions. Keep private recordings, backups, machine logs and signing material out of all uploads.
+Update the versioned download links in both READMEs before tagging the tested commit as `vX.Y.Z`. Attach the installable ZIP, player and two example videos from one build to a draft release, plus a copy of `SHA256SUMS` containing just those four downloads. Keep the extra source ZIP locally. GitHub provides source archives for the tag. Put the installable ZIP link first and mark the stable release as latest. While signed out, download the assets, check their hashes and test the installation instructions. Keep private recordings, backups, machine logs and signing material out of all uploads.
 
 ## JetBrains Marketplace
 

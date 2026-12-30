@@ -8,6 +8,8 @@ Start a feature or fix from [`beta`](https://github.com/HolmesCodes/code-replay/
 
 We promote tested changes to [`main`](https://github.com/HolmesCodes/code-replay/tree/main) for stable releases. Use the [latest release](https://github.com/HolmesCodes/code-replay/releases/latest) for a regular installation. The two branches can point to the same commit just after a release.
 
+[Architecture](design.md) · [Recording format](RECORDING_FORMAT.md) · [Changelog](CHANGELOG.md) · [Release guide](docs/RELEASE.md)
+
 ## IDE plugin
 
 Use JDK 21 and the checked-in Gradle wrapper. On Windows run `gradlew.bat`. The plugin targets Kotlin 2.1 and the 251 IntelliJ Platform API. It uses no language-specific IDE module.
