@@ -38,16 +38,24 @@ private class RecordingStatusWidget(private val project: Project) :
     override fun copy(): StatusBarWidget = RecordingStatusWidget(project)
     override fun getIcon(): Icon = if (!project.isDisposed && manager.isRecording()) activeIcon else idleIcon
     override fun getSelectedValue() = when {
-        project.isDisposed || !manager.isRecording() -> "Code Replay"
+        project.isDisposed -> "Code Replay"
+        !manager.isRecording() -> if (manager.remotePeerRecording() != null) "VS Code REC" else "Code Replay"
         manager.skippingCurrentFile() -> "REC · Skipped"
+        manager.includesKeys() && manager.isSyncedWithPeer() -> "REC + Keys · Synced"
         manager.includesKeys() -> "REC + Keys"
+        manager.isSyncedWithPeer() -> "REC · Synced"
         else -> "REC"
     }
 
     override fun getTooltipText() = when {
-        project.isDisposed || !manager.isRecording() -> "Code Replay"
+        project.isDisposed -> "Code Replay"
+        !manager.isRecording() -> manager.remotePeerRecording()?.let {
+            "$it is recording this project. Start recording to join."
+        } ?: "Code Replay"
         manager.skippingCurrentFile() -> "This tab is excluded or unsupported. Recording continues for other project files."
+        manager.includesKeys() && manager.isSyncedWithPeer() -> "Recording edits and keys in this project (synced with VS Code)"
         manager.includesKeys() -> "Recording edits and keys in this project"
+        manager.isSyncedWithPeer() -> "Recording edits without keystrokes in this project (synced with VS Code)"
         else -> "Recording edits without keystrokes in this project"
     }
 

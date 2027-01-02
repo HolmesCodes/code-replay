@@ -101,9 +101,12 @@ export function readLogs(inputs, lengths, progress) {
         if (path && !paths.has(path)) paths.set(path, path);
         const ev = { type:e.type, seq:Number.isSafeInteger(e.seq) ? e.seq : rows, sourceRow:rows,
             stamp, mono, path:paths.get(path), sid:group.sid };
+        const editor = string(e.editor);
+        if (editor) ev.editor = editor;
         if (e.type === 'sessionMeta') {
             ev.meta = { project: string(e.project), font: string(e.font), fontSize: e.fontSize,
-                theme: string(e.theme), lineSpacing: e.lineSpacing, ide: string(e.ideName), os: string(e.os), includeKeys:e.includeKeys };
+                theme: string(e.theme), lineSpacing: e.lineSpacing, ide: string(e.ideName), os: string(e.os),
+                includeKeys: e.includeKeys, editor, syncGroup: string(e.syncGroupId) };
         }
         if (e.type === 'edit') {
             if (!path || !Number.isSafeInteger(e.offset) || e.offset < 0 || typeof e.newFragment !== 'string' ||
@@ -176,23 +179,102 @@ export function readLogs(inputs, lengths, progress) {
         group.events.sort((a, b) => a.seq - b.seq);
         const first = group.events[0];
         group.base = first.stamp - (first.mono ?? 0);
+        let syncGroup = '', groupEditor = '';
+        for (const e of group.events) {
+            if (e.meta) {
+                if (!syncGroup && e.meta.syncGroup) syncGroup = e.meta.syncGroup;
+                if (!groupEditor && e.meta.editor) groupEditor = e.meta.editor;
+            }
+            if (!groupEditor && e.editor) groupEditor = e.editor;
+        }
+        group.syncGroup = syncGroup;
+        group.editor = groupEditor;
     }
     ordered.sort((a, b) => a.base - b.base || (a.sid < b.sid ? -1 : a.sid > b.sid ? 1 : 0));
+    const clusters = [];
+    const bySync = new Map();
     for (const group of ordered) {
-        const base = group.base;
-        // File-only histories can start in the middle of a session. Do not add the
-        // missing lead-in a second time when the preceding session overlaps its base.
-        const start = Math.max(last - (group.events[0].mono ?? 0), base);
-        let cyrillic = false, os = '';
-        for (const e of group.events) {
-            if (e.meta) os = e.meta.os;
-            if (e.type === 'action') e.os = os;
-            if (e.type === 'keystroke' && e.keyChar) {
-                if (/[а-яё№]/i.test(e.keyChar)) cyrillic = true;
-                else if (/[a-z]/i.test(e.keyChar)) cyrillic = false;
-                e.cyrillic = cyrillic;
+        if (!group.syncGroup) {
+            clusters.push({ groups: [group] });
+        } else {
+            let cluster = bySync.get(group.syncGroup);
+            if (!cluster) {
+                cluster = { groups: [] };
+                bySync.set(group.syncGroup, cluster);
+                clusters.push(cluster);
             }
-            e.t = last = Math.max(last, start + (e.mono ?? e.stamp - base));
+            cluster.groups.push(group);
+        }
+    }
+    for (const cluster of clusters) {
+        if (cluster.groups.length === 1) {
+            const group = cluster.groups[0];
+            const base = group.base;
+            // File-only histories can start in the middle of a session. Do not add the
+            // missing lead-in a second time when the preceding session overlaps its base.
+            const start = Math.max(last - (group.events[0].mono ?? 0), base);
+            let cyrillic = false, os = '';
+            for (const e of group.events) {
+                if (e.meta) os = e.meta.os;
+                if (e.type === 'action') e.os = os;
+                if (e.type === 'keystroke' && e.keyChar) {
+                    if (/[а-яё№]/i.test(e.keyChar)) cyrillic = true;
+                    else if (/[a-z]/i.test(e.keyChar)) cyrillic = false;
+                    e.cyrillic = cyrillic;
+                }
+                if (group.editor && !e.editor) e.editor = group.editor;
+                if (group.syncGroup) e.syncGroup = group.syncGroup;
+                e.t = last = Math.max(last, start + (e.mono ?? e.stamp - base));
+                if (Math.abs(e.t) > 8640000000000000) throw Error(tr('Недопустимое время записи.', 'Invalid recording time.'));
+                events.push(e);
+            }
+            continue;
+        }
+        const members = cluster.groups;
+        members.sort((a, b) => (a.sid < b.sid ? -1 : a.sid > b.sid ? 1 : 0));
+        const rawTs = [];
+        let firstRawT = Infinity;
+        for (const group of members) {
+            const base = group.base;
+            const times = new Float64Array(group.events.length);
+            let cyrillic = false, os = '', groupLast = -Infinity;
+            for (let i = 0; i < group.events.length; i++) {
+                const e = group.events[i];
+                if (e.meta) os = e.meta.os;
+                if (e.type === 'action') e.os = os;
+                if (e.type === 'keystroke' && e.keyChar) {
+                    if (/[а-яё№]/i.test(e.keyChar)) cyrillic = true;
+                    else if (/[a-z]/i.test(e.keyChar)) cyrillic = false;
+                    e.cyrillic = cyrillic;
+                }
+                if (group.editor && !e.editor) e.editor = group.editor;
+                if (group.syncGroup) e.syncGroup = group.syncGroup;
+                const rawT = Math.max(groupLast, base + (e.mono ?? e.stamp - base));
+                groupLast = rawT;
+                times[i] = rawT;
+            }
+            if (times[0] < firstRawT) firstRawT = times[0];
+            rawTs.push(times);
+        }
+        const shift = Math.max(0, last - firstRawT);
+        const heads = new Int32Array(members.length);
+        let remaining = 0;
+        for (const group of members) remaining += group.events.length;
+        while (remaining > 0) {
+            let best = -1, bestT = Infinity;
+            for (let j = 0; j < members.length; j++) {
+                const p = heads[j];
+                if (p < members[j].events.length) {
+                    const t = rawTs[j][p];
+                    if (best === -1 || t < bestT) {
+                        bestT = t;
+                        best = j;
+                    }
+                }
+            }
+            const e = members[best].events[heads[best]++];
+            remaining--;
+            e.t = last = Math.max(last, bestT + shift);
             if (Math.abs(e.t) > 8640000000000000) throw Error(tr('Недопустимое время записи.', 'Invalid recording time.'));
             events.push(e);
         }

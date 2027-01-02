@@ -26,6 +26,7 @@ internal object RecordingBackup {
         }
         if (Files.exists(target, NOFOLLOW_LINKS)) throw ReplayError("Choose a new ZIP name. Existing backups are kept.")
         return paths.acquireWriter().use {
+            if (SessionSync.hasLiveRecordingPeer(paths.folder.parent)) throw RecordingBusy()
             val logs = collectLogs(paths.folder)
             if (logs.isEmpty()) throw ReplayError("This project has no recordings yet.")
             val temp = Files.createTempFile(parent, ".code-replay-", ".part")

@@ -29,6 +29,13 @@ Works with CLion 2025.1 or later. No additional software is needed.
 
 **Before you share.** Recording starts manually and stays on your computer. Key recording is optional. A replay can include deleted code and secrets typed into source files. Trimming affects the video. A saved HTML replay includes the full history you opened.
 
-[Full guide](docs/GUIDE.md) · [Privacy](PRIVACY.md) · [Report a bug](https://github.com/HolmesCodes/code-replay/issues/new?template=bug_report.yml) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+## VS Code & CLion session sync
+
+Code Replay also includes a matching **VS Code extension** in [`vscode/`](vscode/README.md) using the exact same local `.code-recordings/` v2 format, offline player, and verified backup ZIPs.
+
+- **Build & package for VS Code:** run `npm ci --ignore-scripts && npm run build` in the repository root, then `node vscode/build.mjs --vsix` and install the generated `vscode/code-replay-2.3.0.vsix` via **Extensions → … → Install from VSIX…**.
+- **Live CLion ↔ VS Code sync:** open the same project in both CLion and VS Code. Starting or stopping a recording (or excluding a file) in either IDE synchronizes both editors through a private user-local folder (`~/.code-replay/sync/`, never inside the repository). **Open Replay Player (Session)** plays both IDEs together on one continuous timeline. See [`docs/SYNC_PROTOCOL.md`](docs/SYNC_PROTOCOL.md).
+
+[Full guide](docs/GUIDE.md) · [VS Code guide](vscode/README.md) · [Sync protocol](docs/SYNC_PROTOCOL.md) · [Privacy](PRIVACY.md) · [Report a bug](https://github.com/HolmesCodes/code-replay/issues/new?template=bug_report.yml) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
 Maintained by [HolmesCodes](https://github.com/HolmesCodes). Based on [BYU CS Code Recorder](https://github.com/BYU-CS-Course-Ops/jetbrains-recorder/tree/fa30f0c4288f9e983de8da5f66b2b840c9445d14).

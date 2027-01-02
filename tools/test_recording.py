@@ -132,6 +132,58 @@ class RecordingTest(unittest.TestCase):
             validate([self.log], dataset=self.root / "bad")
         self.assertFalse((self.root / "bad").exists())
 
+    def test_sync_group_interleaving_and_per_session_documents(self):
+        sync_id = "550e8400-e29b-41d4-a716-446655440000"
+        clion_path = self.root / "clion.recording.jsonl.gz"
+        vscode_path = self.root / "vscode.recording.jsonl.gz"
+
+        def write_gz(path: Path, rows: list[dict]):
+            with path.open("wb") as out:
+                for row in rows:
+                    out.write(gzip.compress((json.dumps(row) + "\n").encode()))
+
+        write_gz(clion_path, [
+            dict(schemaVersion=2, sessionId="c1", seq=1, type="sessionMeta", editor="jetbrains", ideName="CLion", syncGroupId=sync_id, timestamp="2027-01-02T12:00:00.000Z", monoNs=0),
+            dict(schemaVersion=2, sessionId="c1", seq=2, type="edit", editor="jetbrains", relativePath="main.cpp", offset=0, oldFragment="int x = 0;\n", newFragment="int x = 0;\n", isSnapshot=True, docLength=11, timestamp="2027-01-02T12:00:00.010Z", monoNs=10_000_000),
+            dict(schemaVersion=2, sessionId="c1", seq=3, type="scroll", editor="jetbrains", relativePath="main.cpp", scrollYLines=2, scrollXChars=0, timestamp="2027-01-02T12:00:00.200Z", monoNs=200_000_000),
+            dict(schemaVersion=2, sessionId="c1", seq=4, type="keystroke", editor="jetbrains", relativePath="main.cpp", phase="down", keyChar="1", timestamp="2027-01-02T12:00:00.490Z", monoNs=490_000_000),
+            dict(schemaVersion=2, sessionId="c1", seq=5, type="edit", editor="jetbrains", relativePath="main.cpp", offset=8, oldFragment="0", newFragment="1", isSnapshot=False, docLength=11, timestamp="2027-01-02T12:00:00.500Z", monoNs=500_000_000),
+            dict(schemaVersion=2, sessionId="c1", seq=6, type="edit", editor="jetbrains", relativePath="other.h", offset=0, oldFragment="// h\n", newFragment="// h\n", isSnapshot=True, docLength=5, timestamp="2027-01-02T12:00:01.200Z", monoNs=1_200_000_000),
+            dict(schemaVersion=2, sessionId="c1", seq=7, type="edit", editor="jetbrains", relativePath="main.cpp", offset=9, oldFragment="", newFragment="2", isSnapshot=False, docLength=12, timestamp="2027-01-02T12:00:01.500Z", monoNs=1_500_000_000),
+            dict(schemaVersion=2, sessionId="c1", seq=8, type="sessionEnd", editor="jetbrains", timestamp="2027-01-02T12:00:02.000Z", monoNs=2_000_000_000),
+        ])
+        write_gz(vscode_path, [
+            dict(schemaVersion=2, sessionId="v1", seq=1, type="sessionMeta", editor="vscode", ideName="Visual Studio Code", syncGroupId=sync_id, timestamp="2027-01-02T12:00:00.100Z", monoNs=0),
+            dict(schemaVersion=2, sessionId="v1", seq=2, type="edit", editor="vscode", relativePath="main.cpp", offset=0, oldFragment="int x = 0;\n", newFragment="int x = 0;\n", isSnapshot=True, docLength=11, timestamp="2027-01-02T12:00:00.110Z", monoNs=10_000_000),
+            dict(schemaVersion=2, sessionId="v1", seq=3, type="scroll", editor="vscode", relativePath="main.cpp", scrollYLines=8, scrollXChars=0, timestamp="2027-01-02T12:00:00.300Z", monoNs=200_000_000),
+            dict(schemaVersion=2, sessionId="v1", seq=4, type="edit", editor="vscode", relativePath="main.cpp", offset=8, oldFragment="0", newFragment="1", isSnapshot=False, docLength=11, timestamp="2027-01-02T12:00:01.000Z", monoNs=900_000_000),
+            dict(schemaVersion=2, sessionId="v1", seq=5, type="sessionEnd", editor="vscode", timestamp="2027-01-02T12:00:01.900Z", monoNs=1_800_000_000),
+        ])
+
+        (self.root / "main.cpp").write_text("int x = 12;\n", encoding="utf-8")
+        (self.root / "other.h").write_text("// h\n", encoding="utf-8")
+        data = self.root / "synced-dataset"
+        stats = validate([vscode_path, clion_path], compare_root=self.root, dataset=data)
+        self.assertEqual(stats["sessions"], 2)
+        self.assertEqual(stats["documents"], 2)
+        self.assertEqual(stats["changes"], 3)
+
+        examples = [json.loads(line) for line in (data / "training_examples.jsonl").read_text().splitlines()]
+        self.assertEqual(
+            [(e["sessionId"], e["seq"], e["prefix"], e["newFragment"], e["viewport"]["scrollYLines"], len(e["recentKeystrokes"])) for e in examples],
+            [
+                ("c1", 5, "int x = ", "1", 2, 1),
+                ("v1", 4, "int x = ", "1", 8, 0),
+                ("c1", 7, "int x = 1", "2", 2, 0),
+            ],
+        )
+
+        # Reject non-string editor or syncGroupId.
+        bad = self.root / "bad-sync.jsonl"
+        bad.write_text(json.dumps(dict(schemaVersion=2, sessionId="x", seq=1, monoNs=0, type="sessionMeta", syncGroupId=123)))
+        with self.assertRaisesRegex(ValueError, "syncGroupId"):
+            validate([bad])
+
 
 if __name__ == "__main__":
     unittest.main()

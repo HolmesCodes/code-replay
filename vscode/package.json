@@ -1,0 +1,171 @@
+{
+  "name": "code-replay",
+  "displayName": "Code Replay",
+  "description": "Record local coding sessions and replay edits, carets, scrolling, and timing offline — format-compatible and live-synced with JetBrains CLion Code Replay.",
+  "version": "2.3.0",
+  "publisher": "holmescodes",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HolmesCodes/code-replay"
+  },
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Education",
+    "Other"
+  ],
+  "keywords": [
+    "code replay",
+    "recording",
+    "timelapse",
+    "playback",
+    "clion",
+    "jetbrains",
+    "sync"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node --test test/*.test.mjs",
+    "package:vsix": "node build.mjs --vsix"
+  },
+  "dependencies": {},
+  "contributes": {
+    "commands": [
+      {
+        "command": "codeReplay.startRecording",
+        "title": "Start Recording",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.stopRecording",
+        "title": "Stop Recording",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.openFileReplay",
+        "title": "Open Replay Player (Current File)",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.openSessionReplay",
+        "title": "Open Replay Player (Session)",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.openHistory",
+        "title": "Open Replay Player (All Sessions)",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.openPlayer",
+        "title": "Open Offline Player",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.openFolder",
+        "title": "Open Recordings Folder",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.backUp",
+        "title": "Back Up Recordings…",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.restore",
+        "title": "Restore Recordings…",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.recordingOptions",
+        "title": "Recording Options…",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.excludeCurrentFile",
+        "title": "Exclude Current File",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.showMenu",
+        "title": "Show Menu",
+        "category": "Code Replay"
+      },
+      {
+        "command": "codeReplay.syncStatus",
+        "title": "Sync Status",
+        "category": "Code Replay"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "codeReplay.editorSubmenu",
+        "label": "Code Replay"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "submenu": "codeReplay.editorSubmenu",
+          "group": "9_cutcopypaste"
+        }
+      ],
+      "codeReplay.editorSubmenu": [
+        {
+          "command": "codeReplay.openFileReplay",
+          "group": "1_replay@1"
+        },
+        {
+          "command": "codeReplay.openSessionReplay",
+          "group": "1_replay@2"
+        },
+        {
+          "command": "codeReplay.excludeCurrentFile",
+          "group": "2_privacy@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Code Replay",
+      "properties": {
+        "codeReplay.defaultMode": {
+          "type": "string",
+          "scope": "application",
+          "enum": [
+            "ask",
+            "edits",
+            "with_keys"
+          ],
+          "default": "ask",
+          "description": "Default capture mode when starting a recording in a workspace without a saved choice."
+        },
+        "codeReplay.fileCopies": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Maintain per-file recording copies alongside project session logs for faster single-file replay."
+        },
+        "codeReplay.syncSessions": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Automatically synchronize recording sessions with JetBrains CLion when both IDEs have the same project open."
+        },
+        "codeReplay.showStatusBar": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Show the Code Replay recording status indicator in the status bar."
+        }
+      }
+    }
+  }
+}

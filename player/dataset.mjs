@@ -12,13 +12,23 @@ function trainingWriter(append) {
     const recentKeys = [];
     let session, lastPath;
 
+    function clearSession(id) {
+        const prefix = id + '\0';
+        for (const k of docs.keys()) if (k.startsWith(prefix)) docs.delete(k);
+        for (const k of viewports.keys()) if (k.startsWith(prefix)) viewports.delete(k);
+    }
+
     return (e, origin) => {
         const sid = e.sessionId || 'legacy-' + origin;
         const path = string(e.relativePath) || string(e.document);
-        if (session !== sid || e.type === 'sessionMeta') {
+        const docKey = path ? sid + '\0' + path : '';
+        if (e.type === 'sessionMeta') {
             recentKeys.length = 0;
-            viewports.clear();
-            docs.clear();
+            clearSession(sid);
+            session = sid;
+            lastPath = '';
+        } else if (session !== sid) {
+            recentKeys.length = 0;
             session = sid;
             lastPath = '';
         }
@@ -26,8 +36,11 @@ function trainingWriter(append) {
             recentKeys.length = 0;
         }
         if (path) lastPath = path;
-        if (e.type === 'scroll' && path) {
-            viewports.set(path, {
+        if (e.type === 'sessionEnd') {
+            recentKeys.length = 0;
+            clearSession(sid);
+        } else if (e.type === 'scroll' && path) {
+            viewports.set(docKey, {
                 scrollYLines: e.scrollYLines ?? null,
                 scrollXChars: e.scrollXChars ?? null,
                 firstVisibleLine: e.firstVisibleLine ?? null,
@@ -51,9 +64,9 @@ function trainingWriter(append) {
         } else if (e.type === 'edit' && path) {
             const snap = e.isSnapshot ?? (e.offset === 0 && e.oldFragment === e.newFragment);
             if (snap) {
-                docs.set(path, rope(string(e.newFragment)));
+                docs.set(docKey, rope(string(e.newFragment)));
             } else {
-                const prev = docs.get(path) || null;
+                const prev = docs.get(docKey) || null;
                 const at = e.offset;
                 const oldText = string(e.oldFragment);
                 const newText = string(e.newFragment);
@@ -66,9 +79,9 @@ function trainingWriter(append) {
                 const suffix = slice(prev, at + oldText.length, Math.min(size(prev), at + oldText.length + 1024));
                 const row = lineAt(prev, at);
                 const col = at - startOf(prev, row);
-                docs.set(path, replace(prev, at, oldText.length, newText));
+                docs.set(docKey, replace(prev, at, oldText.length, newText));
                 if (e.scrollYLines != null) {
-                    viewports.set(path, {
+                    viewports.set(docKey, {
                         scrollYLines: e.scrollYLines,
                         scrollXChars: e.scrollXChars ?? null,
                         firstVisibleLine: e.firstVisibleLine ?? null,
@@ -94,7 +107,7 @@ function trainingWriter(append) {
                     commandName: e.commandName ?? null,
                     isUndo: Boolean(e.isUndo),
                     isRedo: Boolean(e.isRedo),
-                    viewport: viewports.get(path) ?? null,
+                    viewport: viewports.get(docKey) ?? null,
                     recentKeystrokes: recentKeys.slice()
                 }));
             }

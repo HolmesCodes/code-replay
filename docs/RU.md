@@ -29,4 +29,11 @@
 
 **Перед отправкой.** Запись включается вручную и хранится на твоём компьютере. Если напечатать пароль прямо в файле с кодом, он останется в истории даже после удаления. Обрезка применяется к видео. В HTML попадает вся открытая история.
 
-[Подробная инструкция](GUIDE.ru.md) · [Конфиденциальность](../PRIVACY.md#конфиденциальность) · [Сообщить об ошибке](https://github.com/HolmesCodes/code-replay/issues/new?template=bug_report.yml)
+## Расширение для VS Code и синхронизация с CLion
+
+В папке [`vscode/`](../vscode/README.md) находится аналогичное расширение **Code Replay для VS Code** с тем же локальным форматом `.code-recordings/` v2, оффлайн-плеером и совместимыми бэкапами.
+
+- **Сборка и установка в VS Code:** выполни `npm ci --ignore-scripts && npm run build` в корне репозитория, затем `node vscode/build.mjs --vsix` и установи `vscode/code-replay-2.3.0.vsix` через **Extensions → … → Install from VSIX…**.
+- **Синхронизация сессий между VS Code и CLion:** открой один и тот же проект в обеих IDE. Старт, стоп и исключения файлов синхронизируются через личную папку пользователя (`~/.code-replay/sync/`, вне репозитория), а **Open Replay Player (Session)** открывает объединённую сессию из CLion и VS Code на одной шкале времени. Подробности: [`SYNC_PROTOCOL.md`](SYNC_PROTOCOL.md).
+
+[Подробная инструкция](GUIDE.ru.md) · [Гайд для VS Code](../vscode/README.md) · [Протокол синхронизации](SYNC_PROTOCOL.md) · [Конфиденциальность](../PRIVACY.md#конфиденциальность) · [Сообщить об ошибке](https://github.com/HolmesCodes/code-replay/issues/new?template=bug_report.yml)

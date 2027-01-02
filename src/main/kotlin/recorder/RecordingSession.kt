@@ -98,12 +98,14 @@ internal class RecordingSession(
     fun start() {
         val scheme = fileManager.selectedTextEditor?.colorsScheme ?: EditorColorsManager.getInstance().globalScheme
         val background = scheme.defaultBackground
-        store.emit("sessionMeta", fields = mapOf(
+        val metaFields = linkedMapOf<String, Any?>(
             "project" to project.name, "os" to System.getProperty("os.name"),
             "font" to scheme.editorFontName, "fontSize" to scheme.editorFontSize,
             "lineSpacing" to scheme.lineSpacing, "includeKeys" to includeKeys, "fileCopies" to store.fileCopies,
             "theme" to if (background.red + background.green + background.blue < 384) "dark" else "light"
-        ))
+        )
+        store.syncGroupId?.let { metaFields["syncGroupId"] = it }
+        store.emit("sessionMeta", fields = metaFields)
 
         val factory = EditorFactory.getInstance()
         factory.eventMulticaster.addDocumentListener(this, sessionDisposable)

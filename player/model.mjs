@@ -18,15 +18,41 @@ export function formatTime(ms, precise = false) {
         + (precise ? '.' + String(Math.floor(ms % 1000)).padStart(3, '0') : '');
 }
 
-const newState = () => ({ files: new Map(), active: '', key: '', keyIndex: -1, activityIndex: -1, edits: 0 });
-const copyState = state => ({ ...state, files: new Map(state.files) });
+const newState = () => ({
+    files: new Map(),
+    sessionDocs: new Map(),
+    sessionMetas: new Map(),
+    syncGroup: '',
+    active: '',
+    key: '',
+    keyIndex: -1,
+    activityIndex: -1,
+    edits: 0
+});
+const copyState = state => ({
+    ...state,
+    files: new Map(state.files),
+    sessionDocs: new Map(state.sessionDocs),
+    sessionMetas: new Map(state.sessionMetas)
+});
 
 function apply(state, e, i) {
+    const syncGroup = e.syncGroup || '';
     if (state.sid !== e.sid) {
-        const edits = state.edits;
-        Object.assign(state, newState(), {sid:e.sid, meta:undefined, edits});
+        if (state.syncGroup && syncGroup && state.syncGroup === syncGroup) {
+            state.sid = e.sid;
+            state.meta = e.meta || state.sessionMetas.get(e.sid) || state.meta;
+            state.key = '';
+            state.keyIndex = -1;
+        } else {
+            const edits = state.edits;
+            Object.assign(state, newState(), { sid: e.sid, syncGroup, meta: undefined, edits });
+        }
     }
-    if (e.meta) state.meta = e.meta;
+    if (e.meta) {
+        state.meta = e.meta;
+        state.sessionMetas.set(e.sid, e.meta);
+    }
     if (e.type === 'sessionMeta' || e.type === 'fileSwitch' || e.focused === false) {
         state.key = '';
         state.keyIndex = -1;
@@ -44,7 +70,34 @@ function apply(state, e, i) {
     const prev = state.files.get(e.path);
     const doc = { text: null, offset: 0, x: 0, y: 0, carets: [], ...prev };
     if (e.type === 'edit') {
-        if (e.snapshot) {
+        if (state.syncGroup) {
+            const docKey = e.sid + '\0' + e.path;
+            const sdoc = { text: null, ...state.sessionDocs.get(docKey) };
+            if (e.snapshot) {
+                sdoc.text = rope(e.text);
+                sdoc.broken = false;
+                state.sessionDocs.set(docKey, sdoc);
+                doc.text = sdoc.text;
+                doc.broken = false;
+            } else {
+                state.edits++;
+                if (e.at < 0 || e.at + e.old.length > size(sdoc.text) ||
+                    slice(sdoc.text, e.at, e.at + e.old.length) !== e.old ||
+                    (Number.isInteger(e.length) && size(sdoc.text) + e.text.length - e.old.length !== e.length)) {
+                    sdoc.broken = true;
+                }
+                if (!sdoc.broken) sdoc.text = replace(sdoc.text, e.at, e.old.length, e.text);
+                state.sessionDocs.set(docKey, sdoc);
+                if (!sdoc.broken && prev && !prev.broken &&
+                    size(sdoc.text) === size(prev.text) && slice(sdoc.text) === slice(prev.text)) {
+                    return;
+                }
+                state.active = e.path;
+                doc.text = sdoc.text;
+                doc.broken = sdoc.broken;
+                doc.kind = e.kind;
+            }
+        } else if (e.snapshot) {
             doc.text = rope(e.text);
             doc.broken = false;
         } else {
@@ -90,6 +143,8 @@ function* buildIndex(events) {
     index.stride = 384;
     index.days = new Map();
     const paths = new Set();
+    const editors = new Set();
+    const ides = new Set();
     index.warnings = 0;
     const openSessions = new Set();
     const state = newState();
@@ -97,7 +152,12 @@ function* buildIndex(events) {
     for (let i = 0; i < events.length; i++) {
         if (i && (i & 4095) === 0) yield i;
         const e = events[i];
-        if (e.meta) index.meta = e.meta;
+        if (e.editor) editors.add(e.editor);
+        if (e.meta) {
+            index.meta = e.meta;
+            if (e.meta.editor) editors.add(e.meta.editor);
+            if (e.meta.ide) ides.add(e.meta.ide);
+        }
         if (e.type === 'sessionMeta') openSessions.add(e.sid);
         else if (e.type === 'sessionEnd') openSessions.delete(e.sid);
         if (e.t >= midnight) {
@@ -116,14 +176,23 @@ function* buildIndex(events) {
             index.keyEvents.push(i);
         }
         if (i % index.stride === 0) index.checkpoints.set(i, copyState(state));
-        const alreadyBroken = e.type === 'edit' && state.sid === e.sid && state.files.get(e.path)?.broken;
+        const inSameSync = Boolean(state.syncGroup && e.syncGroup && state.syncGroup === e.syncGroup);
+        const alreadyBroken = e.type === 'edit' && (inSameSync
+            ? Boolean(state.sessionDocs.get(e.sid + '\0' + e.path)?.broken)
+            : (state.sid === e.sid && Boolean(state.files.get(e.path)?.broken)));
         apply(state, e, i);
         if (e.type === 'edit') {
             paths.add(e.path);
-            if (!alreadyBroken && state.files.get(e.path).broken) index.warnings++;
+            const nowBroken = state.syncGroup
+                ? Boolean(state.sessionDocs.get(e.sid + '\0' + e.path)?.broken)
+                : Boolean(state.files.get(e.path)?.broken);
+            if (!alreadyBroken && nowBroken) index.warnings++;
         }
     }
     index.meta ??= {};
+    index.editors = [...editors];
+    index.ides = [...ides];
+    index.showIdeTag = editors.has('vscode') || ides.size > 1;
     index.openSessions = openSessions.size;
     index.paths = [...paths];
     return index;
@@ -345,12 +414,12 @@ export class Replay {
             const [id, inferred] = resolveKeyIds(ev);
             if (!id) continue;
             if (ev.phase === 'down') {
-                downAt.set(id, evTime);
+                if (ev.editor !== 'vscode') downAt.set(id, evTime);
                 lastHit.set(id, {timeMs:evTime});
                 // A character alone cannot identify which Shift was pressed. An explicit
                 // modifier wins, and an inferred flash must never create a second held key.
                 if (inferred && !downAt.has('ShiftLeft') && !downAt.has('ShiftRight') &&
-                        (ev.modifiers == null || (ev.modifiers & 64))) {
+                        (ev.editor === 'vscode' || ev.modifiers == null || (ev.modifiers & 64))) {
                     lastHit.set(inferred, {timeMs:evTime});
                 }
             } else {

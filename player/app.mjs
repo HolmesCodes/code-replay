@@ -53,6 +53,15 @@ const dates = Object.fromEntries(['ru','en'].map(lang =>
     [lang, new Intl.DateTimeFormat(lang, {day:'2-digit', month:'short', year:'numeric'})]));
 const localClock = new Intl.DateTimeFormat('en-GB', {hourCycle:'h23', hour:'2-digit', minute:'2-digit', second:'2-digit'});
 const fileName = path => path.split(/[\\/]/).pop();
+function ideLabel(meta, editor) {
+    const name = meta?.ide || '';
+    if (/^visual studio code$/i.test(name)) return 'VS Code';
+    if (name) return name;
+    const kind = meta?.editor || editor;
+    if (kind === 'vscode') return 'VS Code';
+    if (kind === 'jetbrains') return 'JetBrains';
+    return '';
+}
 const number = (id, fallback, min, max) => clamp(Number($(id).value) || fallback, min, max);
 const shortMode = () => number('gap', 1.5, 0.1, 60) * 1000;
 
@@ -201,6 +210,9 @@ function draw(force = false) {
     $('resetScroll').style.bottom = (kbLayout && opts.keyboardPos === 'dock') ? (kbLayout.dockH + 14) + 'px' : '';
     $('resetScroll').hidden = !manual;
     $('unpin').hidden = !pinned;
+    const ide = replay.showIdeTag ? ideLabel(state.meta, replay.events[index]?.editor) : '';
+    $('ideTag').hidden = !ide;
+    if (ide) $('ideTag').textContent = ide;
     $('lang').textContent = doc?.lang || (path ? fileName(path).split('.').pop() : '');
     const { row, col } = position(doc);
     $('pos').textContent = doc ? tr('Стр. ', 'Ln ') + (row + 1) + tr(', стлб. ', ', Col ') + (col + 1) : '';
@@ -321,6 +333,7 @@ function install(bytes, demo = false, next = new Replay(readLogs(bytes)), partia
     sources = bytes;
     lastFrame = lastTab = null;
     $('demoTag').hidden = !demo;
+    $('ideTag').hidden = true;
     $('recoveredTag').hidden = !partial;
     $('unfinishedTag').hidden = partial || !next.openSessions;
     refreshDates();
@@ -412,6 +425,7 @@ async function openRecording(files, partial = false) {
             tr(', пропущено целиком — ', ', skipped entirely — ') + skipped + '.' : '');
         if (!replay) {
             $('demoTag').hidden = true;
+            $('ideTag').hidden = true;
             $('play').disabled = $('export').disabled = $('showData').disabled = true;
         }
         $('recovery').showModal();

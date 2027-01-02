@@ -25,6 +25,7 @@ internal class RecordingOptionsDialog(project: Project, options: RecordingOption
     private val keys = JBRadioButton(text("Also record keys and timing", "Также записывать клавиши и интервалы"))
     private val remember = JBCheckBox(text("Remember this choice for this project", "Запомнить выбор для этого проекта"), options.remember)
     private val compact = JBCheckBox(text("Keep only the project log", "Хранить только журнал проекта"), !options.fileCopies)
+    private val sync = JBCheckBox(text("Sync sessions with VS Code", "Синхронизировать сессии с VS Code"), options.syncSessions)
     private val excluded = options.excluded.sorted().associateWith { path ->
         JBCheckBox(path, true).apply { putClientProperty("html.disable", true) }
     }
@@ -64,6 +65,11 @@ internal class RecordingOptionsDialog(project: Project, options: RecordingOption
             "<html>Uses less disk space. Opening a single file may take longer.</html>",
             "<html>Занимает меньше места. Просмотр одного файла может<br>открываться дольше.</html>"
         )).apply { border = JBUI.Borders.emptyLeft(23) }, 2)
+        row(sync, 12)
+        row(JBLabel(text(
+            "<html>Start and stop together when this project is also open in VS Code.</html>",
+            "<html>Начинать и останавливать запись вместе с VS Code для этого проекта.</html>"
+        )).apply { border = JBUI.Borders.emptyLeft(23) }, 2)
         if (!start && excluded.isNotEmpty()) {
             row(JBLabel(text("Excluded files", "Исключённые файлы")), 14)
             val list = JPanel()
@@ -83,6 +89,6 @@ internal class RecordingOptionsDialog(project: Project, options: RecordingOption
 
     fun selection() = RecordingOptions(
         if (keys.isSelected) CaptureMode.WITH_KEYS else CaptureMode.EDITS,
-        remember.isSelected, !compact.isSelected, excluded.filterValues { it.isSelected }.keys
+        remember.isSelected, !compact.isSelected, excluded.filterValues { it.isSelected }.keys, sync.isSelected
     )
 }

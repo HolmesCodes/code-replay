@@ -1,11 +1,13 @@
 package recorder
 
+import java.io.ByteArrayOutputStream
 import java.io.FilterOutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Base64
+import java.util.zip.GZIPInputStream
 
 internal class ReplayError(message: String) : Exception(message)
 
@@ -36,6 +38,47 @@ internal object ReplayPage {
         } finally {
             Files.deleteIfExists(temp)
         }
+    }
+
+    fun readSyncGroupId(sessionFile: Path): String? {
+        if (!Files.isRegularFile(sessionFile, NOFOLLOW_LINKS)) return null
+        return try {
+            Files.newInputStream(sessionFile, NOFOLLOW_LINKS).buffered().use { raw ->
+                GZIPInputStream(raw).use { gzip ->
+                    val line = readBoundedLine(gzip, 65536) ?: return null
+                    val obj = SessionSync.parseJsonObject(line) ?: return null
+                    if (obj["type"] != "sessionMeta") return null
+                    (obj["syncGroupId"] as? String)?.takeIf { it.isNotBlank() }
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun sessionGroup(paths: RecordingPaths, preferred: Path? = null): List<Path> {
+        val latest = paths.latest(preferred) ?: return emptyList()
+        val groupId = readSyncGroupId(latest) ?: return listOf(latest)
+        val matched = paths.history().filter { readSyncGroupId(it) == groupId }
+        return if (latest in matched) matched else matched + latest
+    }
+
+    private fun readBoundedLine(stream: GZIPInputStream, maxBytes: Int): String? {
+        val out = ByteArrayOutputStream(512)
+        val buf = ByteArray(1024)
+        while (out.size() < maxBytes) {
+            val toRead = minOf(buf.size, maxBytes - out.size())
+            val count = stream.read(buf, 0, toRead)
+            if (count < 0) break
+            for (i in 0 until count) {
+                if (buf[i] == 10.toByte()) {
+                    out.write(buf, 0, i)
+                    return out.toString(Charsets.UTF_8)
+                }
+            }
+            out.write(buf, 0, count)
+        }
+        return if (out.size() in 1 until maxBytes) out.toString(Charsets.UTF_8) else null
     }
 
     /** Only base64 enters the HTML, never file names or user-supplied source markup. */

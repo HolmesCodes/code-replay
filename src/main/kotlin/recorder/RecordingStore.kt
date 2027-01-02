@@ -129,15 +129,27 @@ internal class RecordingBusy : IllegalStateException("Another recorder or backup
  * The UI only queues immutable fields. One executor per project serializes flush, preview and
  * stop/start, including back-to-back sessions that append to the same per-file log.
  */
-internal class RecordingStore @JvmOverloads constructor(
+internal class RecordingStore(
     private val paths: RecordingPaths,
     private val clock: SessionClock,
     private val worker: ScheduledExecutorService,
-    private val notice: (String) -> Unit = {},
+    private val notice: (String) -> Unit,
+    private val preferSegments: () -> Boolean,
+    private val checkBusy: () -> Unit,
     private val reportFailure: (Exception) -> Unit
 ) {
+    @JvmOverloads
+    constructor(
+        paths: RecordingPaths,
+        clock: SessionClock,
+        worker: ScheduledExecutorService,
+        notice: (String) -> Unit = {},
+        reportFailure: (Exception) -> Unit
+    ) : this(paths, clock, worker, notice, { false }, {}, reportFailure)
+
     val sessionPath: Path = paths.sessions.resolve(clock.fileName)
     val fileCopies get() = clock.fileCopies
+    val syncGroupId get() = clock.syncGroupId
     private var pending = ArrayList<Fields>()
     private var queuedChars = 0L
     private var timer: ScheduledFuture<*>? = null
@@ -226,6 +238,7 @@ internal class RecordingStore @JvmOverloads constructor(
         }
         try {
             if (lease == null) {
+                checkBusy()
                 lease = paths.acquireWriter()
                 paths.prepare()
             }
@@ -269,6 +282,7 @@ internal class RecordingStore @JvmOverloads constructor(
     }
 
     private fun mirrorFor(relative: String): Path {
+        if (preferSegments()) return paths.segments(relative).resolve(clock.fileName)
         val path = paths.file(relative)
         paths.ensureDirectory(path.parent)
         if (!Files.exists(path, NOFOLLOW_LINKS)) return path

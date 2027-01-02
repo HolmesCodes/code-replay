@@ -2,6 +2,7 @@ package recorder
 
 import com.intellij.ide.BrowserUtil
 import com.intellij.ide.actions.RevealFileAction
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -20,10 +21,14 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.util.messages.Topic
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
@@ -44,15 +49,190 @@ class EditorRecordingManager(private val project: Project) : Disposable {
         allowCoreThreadTimeOut(true)
     }
     internal val consent = RecordingConsent(project)
+    private val syncLock = Any()
+    @Volatile private var sync: SessionSync? = null
     private var stopped = CompletableFuture.completedFuture<Void>(null)
     @Volatile private var session: RecordingSession? = null
     @Volatile private var transferring = false
     @Volatile private var latestPath: Path? = null
+    @Volatile private var activeSyncGroupId: String? = null
+    @Volatile private var syncedWithPeer = false
+    @Volatile private var remotePeerIde: String? = null
+    @Volatile private var remoteSyncGroupId: String? = null
+    @Volatile private var notifiedSyncGroupId: String? = null
+    @Volatile private var lastHandledActiveGroup: String? = null
+    @Volatile private var lastExclusionRevision = 0
+    @Volatile private var heartbeatTask: ScheduledFuture<*>? = null
+    @Volatile private var syncPollTask: ScheduledFuture<*>? = null
+
+    init {
+        if (project.basePath != null) {
+            syncPollTask = worker.scheduleWithFixedDelay(::pollSync, 1, 1, TimeUnit.SECONDS)
+        }
+    }
 
     fun isRecording() = session != null
     fun isTransferring() = transferring
     fun includesKeys() = session?.includeKeys == true
     fun skippingCurrentFile() = session?.skippingCurrentFile == true
+    fun isSyncedWithPeer() = isRecording() && syncedWithPeer
+    fun remotePeerRecording(): String? = if (isRecording()) null else remotePeerIde
+
+    internal fun pollSyncNow(): CompletableFuture<Void> =
+        CompletableFuture.runAsync(::pollSync, worker)
+
+    private fun syncClient(): SessionSync? {
+        val desiredRoot = SessionSync.resolveSyncRoot()
+        sync?.takeIf { it.syncRoot == desiredRoot }?.let { return it }
+        val base = project.basePath ?: return null
+        val root = Path.of(base).normalize()
+        if (!Files.isDirectory(root)) return null
+        synchronized(syncLock) {
+            sync?.takeIf { it.syncRoot == desiredRoot }?.let { return it }
+            lastExclusionRevision = 0
+            lastHandledActiveGroup = null
+            notifiedSyncGroupId = null
+            val ideName = ApplicationNamesInfo.getInstance().fullProductName
+            return SessionSync(root, editor = "jetbrains", ideName = ideName, syncRoot = desiredRoot).also { sync = it }
+        }
+    }
+
+    private inline fun runSyncQuietly(action: () -> Unit) {
+        try {
+            action()
+        } catch (error: Exception) {
+            Logger.getInstance(javaClass).debug("Cross-IDE sync operation failed", error)
+        }
+    }
+
+    private fun submitSyncTask(task: () -> Unit) {
+        if (worker.isShutdown) return
+        try {
+            worker.execute { runSyncQuietly(task) }
+        } catch (_: RejectedExecutionException) {
+        }
+    }
+
+    private fun invokeOnEdt(action: () -> Unit) {
+        ApplicationManager.getApplication().invokeLater {
+            if (!project.isDisposed) action()
+        }
+    }
+
+    private fun pollSync() {
+        if (project.isDisposed) return
+        runSyncQuietly {
+            val client = syncClient() ?: return
+            val peers = client.listLivePeers(includeSelf = false)
+            val state = client.readState()
+
+            val currentGroup = activeSyncGroupId
+            if (isRecording()) {
+                val hasPeer = currentGroup != null && peers.any { it.recording && it.syncGroupId == currentGroup }
+                if (hasPeer != syncedWithPeer) {
+                    syncedWithPeer = hasPeer
+                    invokeOnEdt { publishState(isRecording()) }
+                }
+            }
+
+            if (state == null || state.updatedBy == client.instanceId || state.updatedByEditor != "vscode") {
+                val liveVsCode = peers.firstOrNull { it.recording && it.editor == "vscode" }
+                if (liveVsCode == null && remotePeerIde != null) {
+                    remotePeerIde = null
+                    remoteSyncGroupId = null
+                    lastHandledActiveGroup = null
+                    invokeOnEdt { publishState(isRecording()) }
+                }
+                return
+            }
+
+            if (state.revision > lastExclusionRevision && !isRecording() && !transferring && consent.syncSessions()) {
+                lastExclusionRevision = state.revision
+                consent.setExcludedPaths(state.excludedPaths)
+            }
+
+            if (!state.active) {
+                if (lastHandledActiveGroup == state.syncGroupId) {
+                    lastHandledActiveGroup = null
+                }
+                if (remotePeerIde != null && (remoteSyncGroupId == state.syncGroupId || peers.none { it.recording && it.editor == "vscode" })) {
+                    remotePeerIde = null
+                    remoteSyncGroupId = null
+                    invokeOnEdt { publishState(isRecording()) }
+                }
+                if (isRecording() && activeSyncGroupId == state.syncGroupId) {
+                    invokeOnEdt {
+                        if (isRecording() && activeSyncGroupId == state.syncGroupId) {
+                            stopRecording(propagateSync = false)
+                        }
+                    }
+                }
+                return
+            }
+
+            val hasLiveRemote = peers.any { it.recording && it.syncGroupId == state.syncGroupId }
+            val fresh = SessionSync.isFreshTimestamp(state.updatedAt, SessionSync.PEER_TTL_MS)
+            if (!hasLiveRemote && !fresh) {
+                if (remotePeerIde != null) {
+                    remotePeerIde = null
+                    remoteSyncGroupId = null
+                    lastHandledActiveGroup = null
+                    invokeOnEdt { publishState(isRecording()) }
+                }
+                return
+            }
+
+            if (isRecording() || transferring) return
+            if (lastHandledActiveGroup == state.syncGroupId) return
+            lastHandledActiveGroup = state.syncGroupId
+
+            invokeOnEdt {
+                if (isRecording() || transferring) return@invokeOnEdt
+                if (consent.syncSessions() && consent.current() != null) {
+                    val mergedExcluded = consent.excludedPaths() + state.excludedPaths.map { it.lowercase(Locale.ROOT) }
+                    startRecordingInternal(
+                        mode = state.mode,
+                        fileCopies = state.fileCopies,
+                        excludedPaths = mergedExcluded,
+                        syncGroupId = state.syncGroupId,
+                        joining = true
+                    )
+                } else {
+                    remotePeerIde = state.updatedByIde
+                    remoteSyncGroupId = state.syncGroupId
+                    publishState(false)
+                    if (notifiedSyncGroupId != state.syncGroupId) {
+                        notifiedSyncGroupId = state.syncGroupId
+                        notifyRemoteRecording(state)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun notifyRemoteRecording(state: SyncState) {
+        val detail = if (state.mode == CaptureMode.WITH_KEYS) " (edits and keys)" else ""
+        val notification = NotificationGroupManager.getInstance()
+            .getNotificationGroup("CodeReplayRecorder.Notifications")
+            .createNotification(
+                "Code Replay",
+                "${state.updatedByIde} started recording this project$detail.",
+                NotificationType.INFORMATION
+            )
+        notification.addAction(NotificationAction.createSimpleExpiring("Join Session") {
+            if (!project.isDisposed && !isRecording() && !transferring && remoteSyncGroupId == state.syncGroupId) {
+                val mergedExcluded = consent.excludedPaths() + state.excludedPaths.map { it.lowercase(Locale.ROOT) }
+                startRecordingInternal(
+                    mode = state.mode,
+                    fileCopies = state.fileCopies,
+                    excludedPaths = mergedExcluded,
+                    syncGroupId = state.syncGroupId,
+                    joining = true
+                )
+            }
+        })
+        notification.notify(project)
+    }
 
     private fun selectedSource(): Source? {
         val root = project.basePath?.let { Path.of(it).normalize() } ?: return null
@@ -68,69 +248,197 @@ class EditorRecordingManager(private val project: Project) : Disposable {
 
     fun excludeCurrentFile(value: Boolean) {
         if (project.isDisposed || isRecording() || transferring) return
-        selectedSource()?.let { consent.exclude(it.relativePath, value) }
+        selectedSource()?.let {
+            consent.exclude(it.relativePath, value)
+            if (consent.syncSessions()) {
+                val excluded = consent.excludedPaths()
+                submitSyncTask { syncClient()?.publishExclusions(excluded) }
+            }
+        }
     }
 
     fun recordingOptions() {
-        if (!isRecording() && !transferring && !project.isDisposed) consent.choose(start = false)
+        if (!isRecording() && !transferring && !project.isDisposed) {
+            val before = consent.excludedPaths()
+            if (consent.choose(start = false) != null) {
+                val after = consent.excludedPaths()
+                if (consent.syncSessions() && after != before) {
+                    submitSyncTask { syncClient()?.publishExclusions(after) }
+                }
+            }
+        }
     }
 
     fun startRecording() {
         if (isRecording() || transferring || project.isDisposed) return
-        val root = project.basePath?.let { Path.of(it).normalize() } ?: return
+        if (project.basePath == null) return
         val mode = consent.current() ?: consent.choose(start = true) ?: return
         if (isRecording() || transferring || project.isDisposed) return
+        val syncEnabled = consent.syncSessions()
+        val remoteState = if (syncEnabled) {
+            runCatching {
+                val client = syncClient()
+                client?.readState()?.takeIf {
+                    it.active && it.updatedByEditor == "vscode" && client.hasLiveSyncedPeer(it.syncGroupId)
+                }
+            }.getOrNull()
+        } else null
+        if (remoteState != null) {
+            val mergedExcluded = consent.excludedPaths() + remoteState.excludedPaths.map { it.lowercase(Locale.ROOT) }
+            startRecordingInternal(
+                mode = mode,
+                fileCopies = consent.fileCopies(),
+                excludedPaths = mergedExcluded,
+                syncGroupId = remoteState.syncGroupId,
+                joining = true
+            )
+        } else {
+            startRecordingInternal(
+                mode = mode,
+                fileCopies = consent.fileCopies(),
+                excludedPaths = consent.excludedPaths(),
+                syncGroupId = if (syncEnabled) UUID.randomUUID().toString() else null,
+                joining = false
+            )
+        }
+    }
+
+    private fun startRecordingInternal(
+        mode: CaptureMode,
+        fileCopies: Boolean,
+        excludedPaths: Set<String>,
+        syncGroupId: String?,
+        joining: Boolean
+    ) {
+        if (isRecording() || transferring || project.isDisposed) return
+        val root = project.basePath?.let { Path.of(it).normalize() } ?: return
         val clock = SessionClock(
             ApplicationNamesInfo.getInstance().fullProductName, ApplicationInfo.getInstance().fullVersion,
-            fileCopies = consent.fileCopies()
+            fileCopies = fileCopies, syncGroupId = syncGroupId
         )
         val paths = RecordingPaths(root)
-        val store = RecordingStore(paths, clock, worker, notice = { message ->
-            ApplicationManager.getApplication().invokeLater {
-                if (!project.isDisposed) report(message)
-            }
-        }) { error ->
-            ApplicationManager.getApplication().invokeLater {
-                if (!project.isDisposed) {
+        val store = RecordingStore(
+            paths = paths,
+            clock = clock,
+            worker = worker,
+            notice = { message ->
+                invokeOnEdt { report(message) }
+            },
+            preferSegments = {
+                syncGroupId != null && runCatching { syncClient()?.hasLiveSyncedPeer(syncGroupId) == true }.getOrDefault(false)
+            },
+            checkBusy = {
+                if (runCatching { syncClient()?.hasLiveRecordingPeer(excludeSyncGroupId = syncGroupId) == true }.getOrDefault(false)) {
+                    throw RecordingBusy()
+                }
+            },
+            reportFailure = { error ->
+                invokeOnEdt {
                     if (session?.store?.sessionPath == paths.sessions.resolve(clock.fileName)) {
-                        stopRecording()
+                        stopRecording(propagateSync = false)
                     }
                     if (latestPath == paths.sessions.resolve(clock.fileName)) latestPath = null
                     if (error is RecordingBusy || error is QueueFull) report(error.message.orEmpty())
                     else report("Saving stopped. Check disk space and permissions. Earlier sessions are still in the recordings folder.", error)
                 }
             }
-        }
+        )
         val sessionDisposable = Disposer.newDisposable("Code Replay session")
         val created = RecordingSession(project, root, store, sessionDisposable, mode == CaptureMode.WITH_KEYS,
-            consent.excludedPaths()) { if (isRecording()) publishState(true) }
+            excludedPaths) { if (isRecording()) publishState(true) }
         session = created
         latestPath = store.sessionPath
+        activeSyncGroupId = syncGroupId
+        syncedWithPeer = joining
+        remotePeerIde = null
+        remoteSyncGroupId = null
         try {
             created.start()
             // Reserve the writer lock and persist the initial snapshot without waiting for the timer.
-            store.flushNow()
+            val initialFlush = store.flushNow()
+            submitSyncTask {
+                if (session !== created || initialFlush.isCompletedExceptionally) return@submitSyncTask
+                val client = syncClient() ?: return@submitSyncTask
+                if (syncGroupId != null && !joining) {
+                    client.publishStart(mode, fileCopies, excludedPaths, syncGroupId = syncGroupId)
+                }
+                client.updatePeer(
+                    recording = true,
+                    syncGroupId = syncGroupId,
+                    sessionId = clock.id,
+                    sessionFile = clock.fileName
+                )
+            }
+            heartbeatTask?.cancel(false)
+            heartbeatTask = worker.scheduleWithFixedDelay({
+                if (session !== created || project.isDisposed) return@scheduleWithFixedDelay
+                runSyncQuietly {
+                    syncClient()?.updatePeer(
+                        recording = true,
+                        syncGroupId = syncGroupId,
+                        sessionId = clock.id,
+                        sessionFile = clock.fileName
+                    )
+                }
+            }, 3, 3, TimeUnit.SECONDS)
             publishState(true)
         } catch (error: Exception) {
-            stopRecording()
+            stopRecording(propagateSync = false)
             latestPath = null
             report("Could not start recording.", error)
         }
     }
 
-    fun stopRecording() {
+    fun stopRecording() = stopRecording(propagateSync = true)
+
+    internal fun stopRecording(propagateSync: Boolean) {
         val active = session ?: return
+        val groupId = activeSyncGroupId
         session = null
+        activeSyncGroupId = null
+        syncedWithPeer = false
+        heartbeatTask?.cancel(false)
+        heartbeatTask = null
         try {
             active.flushPosition()
         } finally {
             try {
                 Disposer.dispose(active.sessionDisposable)
             } finally {
-                stopped = active.store.close()
+                val closing = active.store.close()
+                val excluded = consent.excludedPaths()
+                stopped = finishStopSync(closing, groupId, propagateSync, excluded)
                 publishState(false)
             }
         }
+    }
+
+    private fun finishStopSync(
+        closing: CompletableFuture<Void>,
+        groupId: String?,
+        propagateSync: Boolean,
+        excluded: Set<String>
+    ): CompletableFuture<Void> {
+        val cleanup = if (!worker.isShutdown) {
+            try {
+                CompletableFuture.runAsync({
+                    runSyncQuietly {
+                        val client = syncClient()
+                        client?.removePeer()
+                        if (propagateSync && groupId != null) {
+                            client?.publishStop(groupId, excluded)
+                        }
+                    }
+                }, worker)
+            } catch (_: RejectedExecutionException) {
+                runSyncQuietly { sync?.removePeer() }
+                CompletableFuture.completedFuture(null)
+            }
+        } else {
+            runSyncQuietly { sync?.removePeer() }
+            CompletableFuture.completedFuture(null)
+        }
+        return CompletableFuture.allOf(closing, cleanup)
     }
 
     fun flushNow(): CompletableFuture<Void> {
@@ -224,7 +532,7 @@ class EditorRecordingManager(private val project: Project) : Disposable {
                 View.PLAYER -> ReplayPage.standalone()
                 View.CURRENT -> ReplayPage.current(paths, checkNotNull(current))
                 View.HISTORY -> ReplayPage.create(paths, paths.history(), "history")
-                View.SESSION -> ReplayPage.create(paths, listOfNotNull(paths.latest(latest)), "session")
+                View.SESSION -> ReplayPage.create(paths, ReplayPage.sessionGroup(paths, latest), "session")
             }
         }, worker).whenComplete { page, error ->
             ApplicationManager.getApplication().invokeLater {
@@ -257,17 +565,32 @@ class EditorRecordingManager(private val project: Project) : Disposable {
     }
 
     override fun dispose() {
+        syncPollTask?.cancel(false)
+        syncPollTask = null
+        heartbeatTask?.cancel(false)
+        heartbeatTask = null
         val app = ApplicationManager.getApplication()
         val active = session
         if (active != null && !app.isDispatchThread) {
             // A background unload may own a read lock. Never block waiting for the EDT
             // under that lock. Stop accepting events now and detach Swing on the EDT.
+            val groupId = activeSyncGroupId
             session = null
-            stopped = active.store.close()
+            activeSyncGroupId = null
+            syncedWithPeer = false
+            stopped = finishStopSync(active.store.close(), groupId, propagateSync = false, excluded = emptySet())
             val detach = Runnable { Disposer.dispose(active.sessionDisposable) }
             if (app.isReadAccessAllowed) app.invokeLater(detach, ModalityState.any())
             else app.invokeAndWait(detach, ModalityState.any())
-        } else stopRecording()
+        } else stopRecording(propagateSync = false)
+        val client = sync
+        if (client != null && !worker.isShutdown) {
+            try {
+                worker.execute { runSyncQuietly { client.removePeer() } }
+            } catch (_: RejectedExecutionException) {
+                runSyncQuietly { client.removePeer() }
+            }
+        }
         worker.shutdown()
         try {
             if (!worker.awaitTermination(5, TimeUnit.SECONDS) && stopped.isDone) worker.shutdownNow()

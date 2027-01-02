@@ -31,6 +31,7 @@ header {padding:0 24px; min-height:56px; gap:10px; background:var(--card); borde
 .divider {background:var(--edge); height:24px; width:1px; margin:0 9px}
 #project {font-size:14px; color:var(--soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 #demoTag {color:var(--muted); font-size:12px; border-left:1px solid var(--edge); padding-left:10px}
+#ideTag {color:var(--soft); background:var(--panel); border:1px solid var(--edge); border-radius:5px; padding:2px 7px; font-size:11px; font-weight:500; white-space:nowrap}
 #recoveredTag,#unfinishedTag {color:var(--warn); font-size:12px; white-space:nowrap}
 #recovery .dialogActions {flex-wrap:wrap}
 #recoverySummary {color:var(--warn)}
@@ -231,7 +232,7 @@ progress {width:100%}
     header {padding:0 10px; gap:4px}
     header button, #settings, #kbToggle {padding-inline:7px; min-height:34px}
     #locale {padding-inline:5px}
-    #demoTag,#pos,#previewCuts span,#editClips span {display:none}
+    #demoTag,#ideTag,#pos,#previewCuts span,#editClips span {display:none}
     #cutInfo {flex:1;margin-bottom:2px;font-size:11px}
     #zoom {order:-1;border:0;padding:0;flex-basis:100%;justify-content:center}
     #cutInfo {order:-2;flex-basis:100%;text-align:center}

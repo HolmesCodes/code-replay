@@ -272,3 +272,103 @@ test('training data never reuses keys from another file, focus region or session
     assert.equal(examples[0].recentKeystrokes[0].monoNs, 1e6);
     await assert.rejects(() => readExport([encode([base, { ...base, oldFragment:'x' }])]), /правку/);
 });
+
+test('syncGroup playback tracks per-IDE buffers, ignores identical disk reloads, and survives checkpoint seeks', () => {
+    const syncId = 'group-clion-vscode';
+    const ts = ms => new Date(1748000000000 + ms).toISOString();
+    const clionEvents = [
+        { schemaVersion:2, sessionId:'c1', seq:1, type:'sessionMeta', editor:'jetbrains', ideName:'CLion', os:'Mac OS X', syncGroupId:syncId, timestamp:ts(0), monoNs:0 },
+        { schemaVersion:2, sessionId:'c1', seq:2, type:'edit', editor:'jetbrains', relativePath:'main.cpp', offset:0, oldFragment:'int x = 0;\n', newFragment:'int x = 0;\n', isSnapshot:true, docLength:11, timestamp:ts(10), monoNs:10e6 },
+        { schemaVersion:2, sessionId:'c1', seq:3, type:'edit', editor:'jetbrains', relativePath:'other.h', offset:0, oldFragment:'// h\n', newFragment:'// h\n', isSnapshot:true, docLength:5, timestamp:ts(20), monoNs:20e6 },
+        { schemaVersion:2, sessionId:'c1', seq:4, type:'edit', editor:'jetbrains', relativePath:'main.cpp', offset:8, oldFragment:'0', newFragment:'12', isSnapshot:false, docLength:12, timestamp:ts(100), monoNs:100e6 },
+        { schemaVersion:2, sessionId:'c1', seq:5, type:'fileSwitch', editor:'jetbrains', relativePath:'other.h', timestamp:ts(150), monoNs:150e6 }
+    ];
+    // Add enough caret events to cross checkpoint stride (384) so checkpoint immutability is tested too.
+    for (let i = 0; i < 400; i++) {
+        clionEvents.push({ schemaVersion:2, sessionId:'c1', seq:6 + i, type:'caret', editor:'jetbrains', relativePath:'other.h', offset:i % 5, timestamp:ts(300 + i), monoNs:(300 + i) * 1e6 });
+    }
+    clionEvents.push({ schemaVersion:2, sessionId:'c1', seq:406, type:'sessionEnd', editor:'jetbrains', timestamp:ts(900), monoNs:900e6 });
+
+    const vscodeEvents = [
+        { schemaVersion:2, sessionId:'v1', seq:1, type:'sessionMeta', editor:'vscode', ideName:'Visual Studio Code', os:'Mac OS X', syncGroupId:syncId, timestamp:ts(50), monoNs:0 },
+        { schemaVersion:2, sessionId:'v1', seq:2, type:'edit', editor:'vscode', relativePath:'main.cpp', offset:0, oldFragment:'int x = 0;\n', newFragment:'int x = 0;\n', isSnapshot:true, docLength:11, timestamp:ts(60), monoNs:10e6 },
+        // Disk reload in VS Code after CLion saved main.cpp while CLion is now active on other.h:
+        { schemaVersion:2, sessionId:'v1', seq:3, type:'edit', editor:'vscode', relativePath:'main.cpp', offset:8, oldFragment:'0', newFragment:'12', isSnapshot:false, docLength:12, timestamp:ts(200), monoNs:150e6 },
+        // Later real edit in VS Code on main.cpp builds cleanly on the reloaded buffer:
+        { schemaVersion:2, sessionId:'v1', seq:4, type:'edit', editor:'vscode', relativePath:'main.cpp', offset:10, oldFragment:'', newFragment:'3', isSnapshot:false, docLength:13, timestamp:ts(800), monoNs:750e6 },
+        { schemaVersion:2, sessionId:'v1', seq:5, type:'sessionEnd', editor:'vscode', timestamp:ts(850), monoNs:800e6 }
+    ];
+
+    const m = new Replay(readLogs([encode(clionEvents), encode(vscodeEvents)]));
+    assert.equal(m.warnings, 0);
+    assert.equal(m.openSessions, 0);
+    assert.equal(m.showIdeTag, true);
+
+    const reloadIdx = m.events.findIndex(e => e.sid === 'v1' && e.seq === 3);
+    const afterReload = m.seek(reloadIdx);
+    assert.equal(afterReload.active, 'other.h');
+    assert.equal(afterReload.meta.ide, 'Visual Studio Code');
+    assert.equal(slice(afterReload.files.get('main.cpp').text), 'int x = 12;\n');
+    assert.ok(!afterReload.files.get('main.cpp').broken);
+
+    const vsEditIdx = m.events.findIndex(e => e.sid === 'v1' && e.seq === 4);
+    const afterVsEdit = m.seek(vsEditIdx);
+    assert.equal(afterVsEdit.active, 'main.cpp');
+    assert.equal(slice(afterVsEdit.files.get('main.cpp').text), 'int x = 123;\n');
+    assert.equal(afterVsEdit.meta.ide, 'Visual Studio Code');
+
+    // Back-and-forth seeks across checkpoints must match sequential states identically.
+    const checkPoints = [0, 5, reloadIdx, reloadIdx + 1, 384, vsEditIdx, m.end, reloadIdx, 2, vsEditIdx];
+    const baseline = new Map();
+    for (let i = 0; i < m.events.length; i++) {
+        const s = m.seek(i);
+        baseline.set(i, [s.sid, s.active, s.meta?.ide, slice(s.files.get('main.cpp')?.text), s.edits]);
+    }
+    for (const idx of checkPoints) {
+        const s = m.seek(idx);
+        assert.deepEqual([s.sid, s.active, s.meta?.ide, slice(s.files.get('main.cpp')?.text), s.edits], baseline.get(idx));
+    }
+
+    // Single-IDE JetBrains demo keeps showIdeTag hidden.
+    assert.equal(new Replay(readLogs([demoBytes()])).showIdeTag, false);
+});
+
+test('VS Code keystrokes render as crisp taps without 1800ms hold, and VS Code action IDs map to physical keys', () => {
+    const ts = ms => new Date(1748000000000 + ms).toISOString();
+    const vsLog = encode([
+        { schemaVersion:2, sessionId:'v-kb', seq:1, type:'sessionMeta', editor:'vscode', ideName:'Visual Studio Code', os:'Mac OS X', timestamp:ts(0), monoNs:0 },
+        { schemaVersion:2, sessionId:'v-kb', seq:2, type:'edit', editor:'vscode', relativePath:'a.ts', offset:0, oldFragment:'', newFragment:'', isSnapshot:true, timestamp:ts(10), monoNs:10e6 },
+        { schemaVersion:2, sessionId:'v-kb', seq:3, type:'keystroke', editor:'vscode', relativePath:'a.ts', phase:'down', keyCode:75, keyName:'K', keyChar:'k', modifiers:0, timestamp:ts(100), monoNs:100e6 },
+        { schemaVersion:2, sessionId:'v-kb', seq:4, type:'keystroke', editor:'vscode', relativePath:'a.ts', phase:'down', keyCode:0, keyName:'{', keyChar:'{', modifiers:0, timestamp:ts(500), monoNs:500e6 },
+        { schemaVersion:2, sessionId:'v-kb', seq:5, type:'sessionEnd', editor:'vscode', timestamp:ts(2000), monoNs:2000e6 }
+    ]);
+    const m = new Replay(readLogs([vsLog]));
+    assert.equal(m.showIdeTag, true);
+
+    // At +50ms (fadeMs=250): crisp tap (held=false, intensity=0.8), NOT stuck held!
+    const tap = m.keyboardState(150, 250);
+    assert.equal(tap.get('KeyK')?.held, false);
+    assert.ok(Math.abs(tap.get('KeyK')?.intensity - 0.8) < 0.01);
+    // At +300ms (past fadeMs=250): completely faded out (would have been held=true for 1800ms on JetBrains).
+    assert.equal(m.keyboardState(400, 250).has('KeyK'), false);
+
+    // Shifted character in VS Code with modifiers:0 flashes inferred Shift as a crisp tap.
+    const shifted = m.keyboardState(550, 250);
+    assert.equal(shifted.get('BracketLeft')?.held, false);
+    assert.equal(shifted.get('ShiftLeft')?.held, false);
+
+    // Verify all mapped VS Code action IDs (macOS and Linux/Windows).
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'deleteLeft', os:'Mac OS X' }), ['Backspace']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'deleteRight', os:'Mac OS X' }), ['Delete']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'tab', os:'Mac OS X' }), ['Tab']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'outdent', os:'Mac OS X' }), ['ShiftLeft', 'Tab']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'undo', os:'Mac OS X' }), ['MetaLeft', 'KeyZ']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'redo', os:'Linux' }), ['ControlLeft', 'ShiftLeft', 'KeyZ']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'editor.action.clipboardPasteAction', os:'Mac OS X' }), ['MetaLeft', 'KeyV']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'editor.action.clipboardCopyAction', os:'Windows 11' }), ['ControlLeft', 'KeyC']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'editor.action.clipboardCutAction', os:'Mac OS X' }), ['MetaLeft', 'KeyX']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'editor.action.selectAll', os:'Linux' }), ['ControlLeft', 'KeyA']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'workbench.action.files.save', os:'Mac OS X' }), ['MetaLeft', 'KeyS']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'editor.action.formatDocument', os:'Mac OS X' }), ['ShiftLeft', 'AltLeft', 'KeyF']);
+    assert.deepEqual(resolveKeyIds({ type:'action', key:'editor.action.commentLine', os:'Linux' }), ['ControlLeft', 'Slash']);
+});

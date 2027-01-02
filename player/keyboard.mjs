@@ -154,7 +154,21 @@ const ACTION_MAP = {
     $Cut: ['MetaLeft', 'KeyX'],
     $Undo: ['MetaLeft', 'KeyZ'],
     $Redo: ['MetaLeft', 'ShiftLeft', 'KeyZ'],
-    $SelectAll: ['MetaLeft', 'KeyA']
+    $SelectAll: ['MetaLeft', 'KeyA'],
+    // VS Code action IDs
+    deleteLeft: ['Backspace'],
+    deleteRight: ['Delete'],
+    tab: ['Tab'],
+    outdent: ['ShiftLeft', 'Tab'],
+    undo: ['MetaLeft', 'KeyZ'],
+    redo: ['MetaLeft', 'ShiftLeft', 'KeyZ'],
+    'editor.action.clipboardPasteAction': ['MetaLeft', 'KeyV'],
+    'editor.action.clipboardCopyAction': ['MetaLeft', 'KeyC'],
+    'editor.action.clipboardCutAction': ['MetaLeft', 'KeyX'],
+    'editor.action.selectAll': ['MetaLeft', 'KeyA'],
+    'workbench.action.files.save': ['MetaLeft', 'KeyS'],
+    'editor.action.formatDocument': ['ShiftLeft', 'AltLeft', 'KeyF'],
+    'editor.action.commentLine': ['MetaLeft', 'Slash']
 };
 
 const oppositeShift = id => LEFT_HAND.has(id) ? 'ShiftRight' : 'ShiftLeft';

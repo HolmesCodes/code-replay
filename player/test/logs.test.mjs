@@ -133,3 +133,61 @@ test('incremental timeline construction agrees with synchronous seeks and honors
     controller.abort();
     await assert.rejects(Replay.load(events, controller.signal), {name:'AbortError'});
 });
+
+test('syncGroupId sessions interleave chronologically while non-synced sessions stay isolated', async () => {
+    const syncId = '550e8400-e29b-41d4-a716-446655440000';
+    const clion = encode([
+        { schemaVersion:2, sessionId:'clion-1', seq:1, type:'sessionMeta', editor:'jetbrains', ideName:'CLion', os:'Mac OS X', syncGroupId:syncId, timestamp:stamp(1000), monoNs:0 },
+        { schemaVersion:2, sessionId:'clion-1', seq:2, type:'edit', editor:'jetbrains', relativePath:'main.cpp', offset:0, oldFragment:'int x = 0;\n', newFragment:'int x = 0;\n', isSnapshot:true, docLength:11, timestamp:stamp(1010), monoNs:10e6 },
+        { schemaVersion:2, sessionId:'clion-1', seq:3, type:'scroll', editor:'jetbrains', relativePath:'main.cpp', scrollYLines:2, scrollXChars:0, timestamp:stamp(1200), monoNs:200e6 },
+        { schemaVersion:2, sessionId:'clion-1', seq:4, type:'keystroke', editor:'jetbrains', relativePath:'main.cpp', phase:'down', keyChar:'1', timestamp:stamp(1490), monoNs:490e6 },
+        { schemaVersion:2, sessionId:'clion-1', seq:5, type:'edit', editor:'jetbrains', relativePath:'main.cpp', offset:8, oldFragment:'0', newFragment:'1', isSnapshot:false, docLength:11, timestamp:stamp(1500), monoNs:500e6 },
+        { schemaVersion:2, sessionId:'clion-1', seq:6, type:'edit', editor:'jetbrains', relativePath:'main.cpp', offset:9, oldFragment:'', newFragment:'2', isSnapshot:false, docLength:12, timestamp:stamp(2500), monoNs:1500e6 },
+        { schemaVersion:2, sessionId:'clion-1', seq:7, type:'sessionEnd', editor:'jetbrains', timestamp:stamp(3000), monoNs:2000e6 }
+    ]);
+    const vscode = encode([
+        { schemaVersion:2, sessionId:'vscode-1', seq:1, type:'sessionMeta', editor:'vscode', ideName:'Visual Studio Code', os:'Mac OS X', syncGroupId:syncId, timestamp:stamp(1100), monoNs:0 },
+        { schemaVersion:2, sessionId:'vscode-1', seq:2, type:'edit', editor:'vscode', relativePath:'main.cpp', offset:0, oldFragment:'int x = 0;\n', newFragment:'int x = 0;\n', isSnapshot:true, docLength:11, timestamp:stamp(1110), monoNs:10e6 },
+        { schemaVersion:2, sessionId:'vscode-1', seq:3, type:'scroll', editor:'vscode', relativePath:'main.cpp', scrollYLines:9, scrollXChars:1, timestamp:stamp(1300), monoNs:200e6 },
+        { schemaVersion:2, sessionId:'vscode-1', seq:4, type:'edit', editor:'vscode', relativePath:'main.cpp', offset:8, oldFragment:'0', newFragment:'1', isSnapshot:false, docLength:11, timestamp:stamp(2000), monoNs:900e6 },
+        { schemaVersion:2, sessionId:'vscode-1', seq:5, type:'sessionEnd', editor:'vscode', timestamp:stamp(2900), monoNs:1800e6 }
+    ]);
+    const solo = encode([
+        { schemaVersion:2, sessionId:'solo-1', seq:1, type:'sessionMeta', editor:'jetbrains', ideName:'CLion', os:'Mac OS X', timestamp:stamp(1250), monoNs:0 },
+        { schemaVersion:2, sessionId:'solo-1', seq:2, type:'edit', editor:'jetbrains', relativePath:'solo.cpp', offset:0, oldFragment:'a', newFragment:'a', isSnapshot:true, docLength:1, timestamp:stamp(1260), monoNs:10e6 }
+    ]);
+
+    // Synced sessions interleave strictly by timestamp, regardless of input order.
+    const events = readLogs([vscode, clion]);
+    assert.deepEqual(events.map(e => `${e.sid}:${e.seq}`), [
+        'clion-1:1', 'clion-1:2', 'vscode-1:1', 'vscode-1:2',
+        'clion-1:3', 'vscode-1:3', 'clion-1:4', 'clion-1:5',
+        'vscode-1:4', 'clion-1:6', 'vscode-1:5', 'clion-1:7'
+    ]);
+    assert.equal(events[0].meta.editor, 'jetbrains');
+    assert.equal(events[0].meta.syncGroup, syncId);
+    assert.equal(events[2].meta.editor, 'vscode');
+    assert.equal(events[2].meta.syncGroup, syncId);
+    assert.ok(events.every(e => e.syncGroup === syncId));
+    assert.ok(events.every((e, i) => i === 0 || e.t >= events[i - 1].t));
+
+    // Duplicate mirror + session still deduplicates cleanly; conflicting syncGroupId throws.
+    assert.equal(readLogs([vscode, clion, vscode]).length, events.length);
+    const badSync = encode([
+        { schemaVersion:2, sessionId:'vscode-1', seq:1, type:'sessionMeta', editor:'vscode', ideName:'Visual Studio Code', os:'Mac OS X', syncGroupId:'other-group', timestamp:stamp(1100), monoNs:0 }
+    ]);
+    assert.throws(() => readLogs([vscode, badSync]), /номером|sequence number/);
+
+    // Non-synced session starting at 1250 is NOT interleaved into the synced cluster starting at 1000.
+    const withSolo = readLogs([vscode, solo, clion]);
+    assert.deepEqual(withSolo.slice(-2).map(e => e.sid), ['solo-1', 'solo-1']);
+
+    // Training dataset export reconstructs interleaved edits & isolated viewports without leaking keys.
+    const training = (await readExport([vscode, clion])).trim().split('\n').map(l => JSON.parse(l));
+    assert.equal(training.length, 3);
+    assert.deepEqual(training.map(r => [r.sessionId, r.seq, r.prefix, r.newFragment, r.viewport?.scrollYLines, r.recentKeystrokes.length]), [
+        ['clion-1', 5, 'int x = ', '1', 2, 1],
+        ['vscode-1', 4, 'int x = ', '1', 9, 0],
+        ['clion-1', 6, 'int x = 1', '2', 2, 0]
+    ]);
+});

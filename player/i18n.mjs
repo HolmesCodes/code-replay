@@ -2,6 +2,7 @@
 const en = {
     'Code Replay · История кода': 'Code Replay · Editing history',
     'Демо': 'Demo',
+    'Среда разработки': 'IDE',
     'Открываем запись': 'Opening recording',
     'Монтаж': 'Trim',
     'Монтаж (T)': 'Trim (T)',

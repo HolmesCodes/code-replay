@@ -8,6 +8,7 @@ import collections
 import contextlib
 from datetime import datetime
 import gzip
+import heapq
 import json
 import math
 from pathlib import Path
@@ -88,7 +89,7 @@ def check_event(event, here: str):
                          any(type(event.get(k)) is not int or event[k] < 0 or event[k] > 2**63 - 1
                              for k in ("seq", "monoNs"))):
         raise ValueError(f"{here} — неверные поля сеанса")
-    for field in ("document", "relativePath", "sessionId", "language", "editKind", "timestamp"):
+    for field in ("document", "relativePath", "sessionId", "language", "editKind", "timestamp", "editor", "syncGroupId"):
         if event.get(field) is not None and not isinstance(event[field], str):
             raise ValueError(f"{here} — неверное поле {field}")
     if event["type"] == "edit":
@@ -136,6 +137,7 @@ def ordered(paths: list[Path]):
         db.execute("CREATE TABLE events (session TEXT, seq INTEGER, origin INTEGER, row_no INTEGER, data TEXT,"
                    " PRIMARY KEY(session, seq)) WITHOUT ROWID")
         starts: dict[str, tuple[int, float]] = {}
+        sync_groups: dict[str, str] = {}
         for origin, path in enumerate(paths):
             for row, event in read(path):
                 group = event.get("sessionId") or f"legacy-{origin}"
@@ -145,16 +147,58 @@ def ordered(paths: list[Path]):
                 if group not in starts or seq < starts[group][0]:
                     base = (timestamp_ms(event) or 0) - (event.get("monoNs") or 0) / 1e6
                     starts[group] = (seq, base)
+                if event.get("type") == "sessionMeta" and event.get("syncGroupId"):
+                    sync_groups[group] = event["syncGroupId"]
                 data = json.dumps(event, sort_keys=True, separators=(",", ":"), allow_nan=False)
                 cursor = db.execute("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?)", (group, seq, origin, row, data))
                 if not cursor.rowcount:
                     previous, = db.execute("SELECT data FROM events WHERE session=? AND seq=?", (group, seq)).fetchone()
                     if data != previous:
                         raise ValueError(f"{path.name}, строка {row} — разные события с одним номером")
-        for group in sorted(starts, key=lambda g: (starts[g][1], g)):
-            rows = db.execute("SELECT origin, row_no, data FROM events WHERE session=? ORDER BY seq", (group,))
-            for origin, row, data in rows:
-                yield paths[origin], row, json.loads(data)
+        sorted_groups = sorted(starts, key=lambda g: (starts[g][1], g))
+        clusters: list[list[str]] = []
+        by_sync: dict[str, list[str]] = {}
+        for group in sorted_groups:
+            sg = sync_groups.get(group)
+            if not sg:
+                clusters.append([group])
+            elif sg in by_sync:
+                by_sync[sg].append(group)
+            else:
+                cluster = [group]
+                by_sync[sg] = cluster
+                clusters.append(cluster)
+
+        def stream_group(group_id: str):
+            base = starts[group_id][1]
+            group_last = -math.inf
+            rows = db.execute("SELECT seq, origin, row_no, data FROM events WHERE session=? ORDER BY seq", (group_id,))
+            for seq, origin, row, data in rows:
+                event = json.loads(data)
+                mono_ns = event.get("monoNs")
+                if mono_ns is not None:
+                    raw_t = base + mono_ns / 1e6
+                else:
+                    ts = timestamp_ms(event)
+                    raw_t = ts if ts is not None else base
+                if raw_t < group_last:
+                    raw_t = group_last
+                group_last = raw_t
+                yield raw_t, group_id, seq, origin, row, event
+
+        for cluster in clusters:
+            if len(cluster) == 1:
+                group = cluster[0]
+                rows = db.execute("SELECT origin, row_no, data FROM events WHERE session=? ORDER BY seq", (group,))
+                for origin, row, data in rows:
+                    yield paths[origin], row, json.loads(data)
+            else:
+                merged = heapq.merge(
+                    *(stream_group(g) for g in cluster),
+                    key=lambda item: (item[0], item[1], item[2]),
+                )
+                for _raw_t, _gid, _seq, origin, row, event in merged:
+                    yield paths[origin], row, event
 
 
 def viewport(event):
@@ -194,13 +238,14 @@ def summarize_ms(values: list[float]) -> dict[str, float | int] | None:
 def validate(paths: list[Path], compare_root: Path | None = None, dataset: Path | None = None):
     counts = collections.Counter()
     edit_kinds = collections.Counter()
-    docs: dict[str, Document] = {}
+    session_docs: dict[tuple[object, str], Document] = {}
+    final_docs: dict[str, Document] = {}
     last: dict[str, tuple[int, int]] = {}
-    viewports: dict[str, dict[str, object]] = {}
+    viewports: dict[tuple[object, str], dict[str, object]] = {}
     recent_keys: collections.deque[dict[str, object]] = collections.deque(maxlen=16)
     active_session = None
     active_path = None
-    observed: set[str] = set()
+    observed: set[tuple[object, str]] = set()
     key_down = key_up = None
     sessions = set()
     holds: list[float] = []
@@ -233,11 +278,16 @@ def validate(paths: list[Path], compare_root: Path | None = None, dataset: Path 
             session = event.get("sessionId") or path
             sessions.add(session)
             name = event.get("relativePath") or event.get("document")
-            if session != active_session or kind == "sessionMeta":
+            if kind == "sessionMeta":
                 recent_keys.clear()
                 key_down = key_up = None
-                viewports.clear()
-                observed.clear()
+                viewports = {k: v for k, v in viewports.items() if k[0] != session}
+                observed = {k for k in observed if k[0] != session}
+                session_docs = {k: v for k, v in session_docs.items() if k[0] != session}
+                active_session, active_path = session, None
+            elif session != active_session:
+                recent_keys.clear()
+                key_down = key_up = None
                 active_session, active_path = session, None
             if (name and name != active_path) or kind == "fileSwitch" or (
                 kind == "focusStatus" and not event.get("focused")
@@ -247,7 +297,7 @@ def validate(paths: list[Path], compare_root: Path | None = None, dataset: Path 
             if name:
                 active_path = name
             if kind == "scroll" and name:
-                viewports[name] = viewport(event)
+                viewports[(session, name)] = viewport(event)
             elif kind == "keystroke":
                 now = event["monoNs"] / 1e6 if event.get("monoNs") is not None else timestamp_ms(event)
                 press = event.get("phase") != "up" and not event.get("isAutoRepeat")
@@ -269,20 +319,21 @@ def validate(paths: list[Path], compare_root: Path | None = None, dataset: Path 
             elif kind == "edit":
                 old, new = utf16(event["oldFragment"]), utf16(event["newFragment"])
                 start = 2 * event["offset"]
+                doc_key = (session, name)
                 if event.get("isSnapshot", start == 0 and old == new):
                     if start or old != new:
                         raise ValueError(f"{here} — неверный снимок")
-                    docs[name] = Document(new)
+                    session_docs[doc_key] = Document(new)
                     recovered += event.get("editKind") == "recovery"
                 else:
-                    if name not in observed:
-                        docs[name] = Document()
-                    fields = docs[name].change(start, old, new, bool(dataset), here)
+                    if doc_key not in observed:
+                        session_docs[doc_key] = Document()
+                    fields = session_docs[doc_key].change(start, old, new, bool(dataset), here)
                     edits += 1
                     edit_kind = event.get("editKind") or ("delete" if not new else "replace" if old else "typing")
                     edit_kinds[edit_kind] += 1
                     if event.get("scrollYLines") is not None:
-                        viewports[name] = viewport(event)
+                        viewports[doc_key] = viewport(event)
                     if dataset:
                         write_jsonl(changes, event)
                         write_jsonl(examples, {
@@ -301,17 +352,18 @@ def validate(paths: list[Path], compare_root: Path | None = None, dataset: Path 
                             "commandName": event.get("commandName"),
                             "isUndo": bool(event.get("isUndo")),
                             "isRedo": bool(event.get("isRedo")),
-                            "viewport": viewports.get(name),
+                            "viewport": viewports.get(doc_key),
                             "recentKeystrokes": list(recent_keys),
                         })
-                observed.add(name)
-                if "docLength" in event and len(docs[name]) != 2 * event["docLength"]:
+                observed.add(doc_key)
+                final_docs[name] = session_docs[doc_key]
+                if "docLength" in event and len(session_docs[doc_key]) != 2 * event["docLength"]:
                     raise ValueError(f"{here} — неверная длина после правки")
-        if not docs:
+        if not final_docs:
             raise ValueError("Нет снимков или правок.")
         if compare_root:
             root = compare_root.resolve(strict=True)
-            for name, actual in docs.items():
+            for name, actual in final_docs.items():
                 target = (root / name).resolve(strict=True)
                 if not target.is_relative_to(root) or not target.is_file():
                     raise ValueError("Путь к файлу за пределами проекта или не является файлом.")
@@ -320,7 +372,7 @@ def validate(paths: list[Path], compare_root: Path | None = None, dataset: Path 
                     raise ValueError(f"Финальное состояние отличается от файла {target.name}.")
         summary = {
             "sessions": len(sessions),
-            "documents": len(docs),
+            "documents": len(final_docs),
             "changes": edits,
             "recoveries": recovered,
             "events": dict(counts),

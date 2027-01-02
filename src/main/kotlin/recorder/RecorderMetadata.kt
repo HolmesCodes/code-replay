@@ -86,7 +86,8 @@ internal class SessionClock @JvmOverloads constructor(
     private val ideVersion: String,
     private val nanoTime: () -> Long = System::nanoTime,
     private val now: () -> Instant = Instant::now,
-    val fileCopies: Boolean = true
+    val fileCopies: Boolean = true,
+    val syncGroupId: String? = null
 ) {
     val id = UUID.randomUUID().toString()
     val fileName = "session-${RecorderMetadata.sessionDate.format(now())}-$id" +

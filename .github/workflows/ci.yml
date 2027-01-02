@@ -50,6 +50,10 @@ jobs:
           git diff --exit-code -- player.html player/manifest.sha256 THIRD_PARTY_NOTICES.md
           npm test
           python3 -m unittest discover -s tools
+      - name: Build and test VS Code extension
+        run: |
+          node vscode/build.mjs --vsix
+          node --test vscode/test/*.test.mjs
       - name: Exercise local HTML in Chrome and export both codecs
         run: |
           if ! command -v ffprobe > /dev/null; then
