@@ -28,7 +28,8 @@
     "sync"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onView:codeReplay.panel"
   ],
   "main": "./dist/extension.js",
   "scripts": {
@@ -38,6 +39,23 @@
   },
   "dependencies": {},
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codeReplay",
+          "title": "Code Replay",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "codeReplay": [
+        {
+          "id": "codeReplay.panel",
+          "name": "Code Replay"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "codeReplay.startRecording",

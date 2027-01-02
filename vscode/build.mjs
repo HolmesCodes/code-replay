@@ -186,6 +186,7 @@ async function packageVsix() {
     { entry: 'extension/PRIVACY.md', src: path.join(repoRoot, 'PRIVACY.md'), compress: true },
     { entry: 'extension/THIRD_PARTY_NOTICES.md', src: path.join(repoRoot, 'THIRD_PARTY_NOTICES.md'), compress: true },
     { entry: 'extension/media/icon.png', src: path.join(rootDir, 'media', 'icon.png'), compress: false },
+    { entry: 'extension/media/activity-icon.svg', src: path.join(rootDir, 'media', 'activity-icon.svg'), compress: true },
     { entry: 'extension/dist/extension.js', src: path.join(distDir, 'extension.js'), compress: true },
     { entry: 'extension/dist/player.html', src: path.join(distDir, 'player.html'), compress: true },
   ];

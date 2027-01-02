@@ -890,3 +890,46 @@ test('Cross-IDE Sync UX: idle exclusion sync from CLion and startRecording re-en
     fs.rmSync(syncRoot, { recursive: true, force: true });
   }
 });
+
+test('ExtensionController shows fallback status bar and Activity Bar tree view even when no folder is open', async () => {
+  const syncRoot = makeTempDir('cr-noworkspace-sync-');
+  const host = createMockHost({ language: 'ru', workspaceFolders: [] });
+  let registeredProvider = null;
+  host.window.registerTreeDataProvider = (viewId, provider) => {
+    assert.equal(viewId, 'codeReplay.panel');
+    registeredProvider = provider;
+    return { dispose() {} };
+  };
+
+  const context = {
+    extensionPath: path.join(repoRoot, 'vscode'),
+    globalState: createMemoryMemento(),
+    subscriptions: [],
+  };
+
+  const controller = activateWith(context, host, {
+    playerHtmlPath,
+    syncRoot,
+    syncPollIntervalMs: 50,
+  });
+
+  try {
+    assert.equal(controller.getManagers().length, 0);
+    assert.equal(controller.getIdleStatusBarItem().visible, true);
+    assert.equal(controller.getIdleStatusBarItem().text, '$(circle-outline) Code Replay');
+    assert.ok(registeredProvider, 'Activity Bar tree data provider must be registered');
+
+    const emptyItems = registeredProvider.getChildren();
+    assert.equal(emptyItems.length, 3);
+    assert.equal(emptyItems[1].command?.command, 'workbench.action.files.openFolder');
+    assert.equal(emptyItems[2].command?.command, 'codeReplay.openPlayer');
+
+    // Clicking status bar when no folder is open shows the QuickPick menu and can launch offline player
+    host._host.setQuickPickHandler(async (items) => items.find((i) => i.id === 'openPlayer'));
+    await host.commands.executeCommand('codeReplay.showMenu');
+    assert.equal(host._host.openedExternal.length, 1);
+  } finally {
+    await controller.dispose();
+    fs.rmSync(syncRoot, { recursive: true, force: true });
+  }
+});

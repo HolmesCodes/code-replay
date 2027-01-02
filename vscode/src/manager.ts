@@ -80,6 +80,7 @@ export interface ManagerOptions {
   platform?: NodeJS.Platform | string;
   nanoTime?: () => bigint;
   now?: () => Date;
+  onStateChange?: () => void;
 }
 
 export interface StartRecordingParams {
@@ -110,6 +111,7 @@ export class EditorRecordingManager {
   private readonly platform?: NodeJS.Platform | string;
   private readonly nanoTime?: () => bigint;
   private readonly now: () => Date;
+  private readonly onStateChange?: () => void;
 
   private session: RecordingSession | null = null;
   private starting = false;
@@ -140,6 +142,7 @@ export class EditorRecordingManager {
     this.platform = options.platform;
     this.nanoTime = options.nanoTime;
     this.now = options.now ?? (() => new Date());
+    this.onStateChange = options.onStateChange;
 
     this.consent = new RecordingConsent(globalState, projectRoot, vscode);
 
@@ -269,6 +272,7 @@ export class EditorRecordingManager {
     this.setContext('codeReplay.isRecording', recording);
     this.setContext('codeReplay.isTransferring', this.transferring);
     this.setContext('codeReplay.remotePeerActive', !recording && this.remotePeerIde !== null);
+    this.onStateChange?.();
   }
 
   private recordingBackgroundColor(): unknown {
